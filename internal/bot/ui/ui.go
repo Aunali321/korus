@@ -24,10 +24,13 @@ const (
 	IDToggle     = "/player/toggle"
 	IDSkip       = "/player/skip"
 	IDStop       = "/player/stop"
+	IDSaveQueue  = "/player/save"
 	IDSearchPlay = "/search/play"
 	IDAlbumPlay  = "/album/play/"
 
 	IDCaptionsStop = "/captions/stop"
+
+	FieldPlaylistName = "name"
 )
 
 // Components V2 allows 4000 characters of text per message across every text
@@ -201,7 +204,13 @@ func Controls(paused bool) discord.ActionRowComponent {
 		toggle,
 		discord.NewSecondaryButton("Skip", IDSkip),
 		discord.NewDangerButton("Stop", IDStop),
+		discord.NewSecondaryButton("Save as playlist", IDSaveQueue),
 	)
+}
+
+func SaveQueue() discord.ModalCreate {
+	return discord.NewModalCreate(IDSaveQueue, "Save queue as playlist").
+		AddLabel("Playlist name", discord.NewShortTextInput(FieldPlaylistName).WithRequired(true))
 }
 
 // CreateEphemeral is Create for a reply only the person who clicked sees.

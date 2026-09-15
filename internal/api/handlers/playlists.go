@@ -18,6 +18,11 @@ type playlistRequest struct {
 	Public      bool   `json:"public"`
 }
 
+type createPlaylistRequest struct {
+	playlistRequest
+	SongIDs []int64 `json:"song_ids"`
+}
+
 // ListPlaylists godoc
 // @Summary List playlists
 // @Tags Playlists
@@ -42,17 +47,17 @@ func (h *Handler) ListPlaylists(c echo.Context) error {
 // @Tags Playlists
 // @Accept json
 // @Produce json
-// @Param body body playlistRequest true "playlist"
+// @Param body body createPlaylistRequest true "playlist"
 // @Success 200 {object} models.Playlist
 // @Router /playlists [post]
 // @Security BearerAuth
 func (h *Handler) CreatePlaylist(c echo.Context) error {
 	user, _ := currentUser(c)
-	var req playlistRequest
+	var req createPlaylistRequest
 	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
-	playlist, err := h.playlists.Create(c.Request().Context(), user.ID, req.Name, req.Description, req.Public, nil)
+	playlist, err := h.playlists.Create(c.Request().Context(), user.ID, req.Name, req.Description, req.Public, req.SongIDs)
 	if err != nil {
 		return serviceError(err, "playlist not found", "PLAYLIST_CREATE_FAILED")
 	}

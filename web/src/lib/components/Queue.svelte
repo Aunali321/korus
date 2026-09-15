@@ -1,11 +1,13 @@
 <script lang="ts">
     import { VList } from "virtua/svelte";
     import X from "@lucide/svelte/icons/x";
+    import ListPlus from "@lucide/svelte/icons/list-plus";
     import Play from "@lucide/svelte/icons/play";
     import Loader2 from "@lucide/svelte/icons/loader-2";
     import { fade } from "svelte/transition";
     import { player } from "$lib/stores/player.svelte";
     import { api } from "$lib/api";
+    import CreatePlaylistForm from "./CreatePlaylistForm.svelte";
 
     let { isOpen, onClose }: { isOpen: boolean; onClose: () => void } =
         $props();
@@ -17,7 +19,12 @@
         return `${mins}:${secs.toString().padStart(2, "0")}`;
     }
 
+    let saving = $state(false);
+
     const upNextTracks = $derived(player.queue.slice(player.queueIndex + 1));
+    const queueSongIds = $derived(
+        player.queue.slice(player.queueIndex).map((song) => song.id),
+    );
 </script>
 
 {#if isOpen}
@@ -38,15 +45,35 @@
         class="h-16 border-b border-zinc-800 flex items-center justify-between px-6"
     >
         <h2 class="text-lg font-semibold">Now Playing</h2>
-        <button
-            onclick={onClose}
-            class="p-2 hover:bg-zinc-800 rounded-lg transition-colors"
-        >
-            <X size={20} />
-        </button>
+        <div class="flex items-center gap-1">
+            <button
+                onclick={() => (saving = !saving)}
+                disabled={queueSongIds.length === 0}
+                aria-label="Save queue as playlist"
+                aria-expanded={saving}
+                title="Save queue as playlist"
+                class="p-2 hover:bg-zinc-800 rounded-lg transition-colors disabled:opacity-50 disabled:hover:bg-transparent"
+            >
+                <ListPlus size={20} />
+            </button>
+            <button
+                onclick={onClose}
+                class="p-2 hover:bg-zinc-800 rounded-lg transition-colors"
+            >
+                <X size={20} />
+            </button>
+        </div>
     </div>
 
     {#if isOpen}
+        {#if saving && queueSongIds.length > 0}
+            <div class="px-6 py-4 border-b border-zinc-800">
+                <CreatePlaylistForm
+                    songIds={queueSongIds}
+                    oncreated={() => (saving = false)}
+                />
+            </div>
+        {/if}
         {#if player.currentSong}
             <div class="p-6 border-b border-zinc-800">
                 <img

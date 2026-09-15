@@ -1,36 +1,15 @@
 <script lang="ts">
     import Plus from "@lucide/svelte/icons/plus";
-    import { invalidate } from "$app/navigation";
     import { api } from "$lib/api";
-    import { toast } from "$lib/stores/toast.svelte";
-    import { playlistsCache } from "$lib/stores/pageData.svelte";
     import Card from "$lib/components/Card.svelte";
+    import CreatePlaylistForm from "$lib/components/CreatePlaylistForm.svelte";
     import type { PageData } from "./$types";
 
     let { data }: { data: PageData } = $props();
 
     let showCreate = $state(false);
-    let newName = $state("");
-    let creating = $state(false);
 
     const playlists = $derived(data.playlists);
-
-    async function createPlaylist() {
-        if (!newName.trim()) return;
-        creating = true;
-        try {
-            const playlist = await api.createPlaylist(newName);
-            playlistsCache.set([playlist, ...playlists]);
-            await invalidate('app:playlists');
-            newName = "";
-            showCreate = false;
-            toast.success("Playlist created");
-        } catch {
-            toast.error("Failed to create playlist");
-        } finally {
-            creating = false;
-        }
-    }
 </script>
 
 <div class="p-6 space-y-6">
@@ -45,27 +24,7 @@
     </div>
 
     {#if showCreate}
-        <form
-            onsubmit={(e) => {
-                e.preventDefault();
-                createPlaylist();
-            }}
-            class="flex gap-2 max-w-md"
-        >
-            <input
-                type="text"
-                bind:value={newName}
-                placeholder="Playlist name"
-                class="flex-1 px-4 py-2 bg-zinc-800 border border-zinc-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-            <button
-                type="submit"
-                disabled={creating || !newName.trim()}
-                class="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-black font-medium rounded-lg"
-            >
-                {creating ? "Creating..." : "Create"}
-            </button>
-        </form>
+        <CreatePlaylistForm oncreated={() => (showCreate = false)} />
     {/if}
 
     {#if playlists.length > 0}

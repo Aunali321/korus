@@ -261,10 +261,20 @@ export const api = {
 
   getPlaylist: (id: number) => request<Playlist>(`/playlists/${id}`),
 
-  createPlaylist: (name: string, description?: string, isPublic = false) =>
+  createPlaylist: (
+    name: string,
+    songIds: number[] = [],
+    description?: string,
+    isPublic = false,
+  ) =>
     request<Playlist>("/playlists", {
       method: "POST",
-      body: JSON.stringify({ name, description, public: isPublic }),
+      body: JSON.stringify({
+        name,
+        description,
+        public: isPublic,
+        song_ids: songIds,
+      }),
     }),
 
   updatePlaylist: (

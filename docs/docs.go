@@ -1673,7 +1673,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handlers.playlistRequest"
+                            "$ref": "#/definitions/handlers.createPlaylistRequest"
                         }
                     }
                 ],
@@ -2965,6 +2965,29 @@ const docTemplate = `{
                 },
                 "shuffle": {
                     "type": "boolean"
+                }
+            }
+        },
+        "handlers.createPlaylistRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "public": {
+                    "type": "boolean"
+                },
+                "song_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },

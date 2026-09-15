@@ -183,6 +183,12 @@ func (b *Bot) routes() *handler.Mux {
 	router.Component(ui.IDSkip, b.panelButton(b.skipAction))
 	router.Component(ui.IDStop, b.panelButton(b.stopAction))
 
+	router.Component(ui.IDSaveQueue, b.saveQueuePrompt)
+	router.Group(func(r handler.Router) {
+		r.Use(middleware.Defer(discord.InteractionTypeModalSubmit, false, true))
+		r.Modal(ui.IDSaveQueue, b.modal(b.saveQueue))
+	})
+
 	router.Component(ui.IDCaptionsStop, func(e *handler.ComponentEvent) error {
 		if e.GuildID() != nil {
 			b.live.stop(*e.GuildID(), liveCaptions)
@@ -205,6 +211,19 @@ type commandFunc func(ctx context.Context, e *handler.CommandEvent, data discord
 func (b *Bot) slash(fn commandFunc) handler.SlashCommandHandler {
 	return func(data discord.SlashCommandInteractionData, e *handler.CommandEvent) error {
 		update, err := fn(e.Ctx, e, data)
+		if err != nil {
+			update = b.render(err)
+		}
+		_, err = e.UpdateInteractionResponse(update)
+		return err
+	}
+}
+
+type modalFunc func(ctx context.Context, e *handler.ModalEvent) (discord.MessageUpdate, error)
+
+func (b *Bot) modal(fn modalFunc) handler.ModalHandler {
+	return func(e *handler.ModalEvent) error {
+		update, err := fn(e.Ctx, e)
 		if err != nil {
 			update = b.render(err)
 		}

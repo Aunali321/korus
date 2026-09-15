@@ -315,9 +315,9 @@ func (c *Client) Playlist(ctx context.Context, id int64) (Playlist, error) {
 	return playlist, c.do(ctx, http.MethodGet, "/api/playlists/"+strconv.FormatInt(id, 10), nil, &playlist)
 }
 
-func (c *Client) CreatePlaylist(ctx context.Context, name string) (Playlist, error) {
+func (c *Client) CreatePlaylist(ctx context.Context, name string, songIDs []int64) (Playlist, error) {
 	var playlist Playlist
-	in := map[string]any{"name": name, "public": false}
+	in := map[string]any{"name": name, "public": false, "song_ids": songIDs}
 	return playlist, c.do(ctx, http.MethodPost, "/api/playlists", in, &playlist)
 }
 

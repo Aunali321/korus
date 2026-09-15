@@ -57,6 +57,21 @@ definitions:
       shuffle:
         type: boolean
     type: object
+  handlers.createPlaylistRequest:
+    properties:
+      description:
+        type: string
+      name:
+        type: string
+      public:
+        type: boolean
+      song_ids:
+        items:
+          type: integer
+        type: array
+    required:
+    - name
+    type: object
   handlers.historyRequest:
     properties:
       completion_rate:
@@ -1438,7 +1453,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/handlers.playlistRequest'
+          $ref: '#/definitions/handlers.createPlaylistRequest'
       produces:
       - application/json
       responses:
