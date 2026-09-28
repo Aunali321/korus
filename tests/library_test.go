@@ -259,14 +259,14 @@ func TestLibrarySlices(t *testing.T) {
 	}
 }
 
-func TestSetFavorite(t *testing.T) {
+func TestSetFavorites(t *testing.T) {
 	database := newTestDB(t)
 	defer database.Close()
 	ctx := context.Background()
 	userID, songIDs := seedLibrary(t, database)
 	library := services.NewLibraryService(database)
 
-	if err := library.SetFavorite(ctx, userID, services.EntitySong, songIDs[0], true); err != nil {
+	if err := library.SetFavorites(ctx, userID, services.EntitySong, []int64{songIDs[0]}, true); err != nil {
 		t.Fatalf("favorite: %v", err)
 	}
 	if !library.IsFavorite(ctx, userID, services.EntitySong, songIDs[0]) {
@@ -274,7 +274,7 @@ func TestSetFavorite(t *testing.T) {
 	}
 
 	// Favouriting twice is idempotent rather than an error.
-	if err := library.SetFavorite(ctx, userID, services.EntitySong, songIDs[0], true); err != nil {
+	if err := library.SetFavorites(ctx, userID, services.EntitySong, []int64{songIDs[0]}, true); err != nil {
 		t.Fatalf("favorite twice: %v", err)
 	}
 
@@ -286,11 +286,15 @@ func TestSetFavorite(t *testing.T) {
 		t.Fatalf("favorites = %v, want only songs[0]", songIDList(favorites))
 	}
 
-	if err := library.SetFavorite(ctx, userID, services.EntitySong, 9999, true); err != services.ErrNotFound {
+	// A batch holding a missing song adds none of it.
+	if err := library.SetFavorites(ctx, userID, services.EntitySong, []int64{songIDs[1], 9999}, true); err != services.ErrNotFound {
 		t.Fatalf("favorite missing song = %v, want ErrNotFound", err)
 	}
+	if library.IsFavorite(ctx, userID, services.EntitySong, songIDs[1]) {
+		t.Fatalf("a failed batch must not favorite any of its songs")
+	}
 
-	if err := library.SetFavorite(ctx, userID, services.EntitySong, songIDs[0], false); err != nil {
+	if err := library.SetFavorites(ctx, userID, services.EntitySong, []int64{songIDs[0]}, false); err != nil {
 		t.Fatalf("unfavorite: %v", err)
 	}
 	if library.IsFavorite(ctx, userID, services.EntitySong, songIDs[0]) {

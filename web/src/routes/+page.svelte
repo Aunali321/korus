@@ -1,4 +1,5 @@
 <script lang="ts">
+    import Disc3 from "@lucide/svelte/icons/disc-3";
     import Radio from "@lucide/svelte/icons/radio";
     import ChevronLeft from "@lucide/svelte/icons/chevron-left";
     import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -6,8 +7,10 @@
     import { player } from "$lib/stores/player.svelte";
     import { settings } from "$lib/stores/settings.svelte";
     import type { Song } from "$lib/types";
-    import { getAlbumArtistName } from "$lib/types";
+    import { getAlbumSubtitle } from "$lib/types";
     import Card from "$lib/components/Card.svelte";
+    import Artwork from "$lib/components/Artwork.svelte";
+    import Shelf from "$lib/components/Shelf.svelte";
     import type { PageData } from "./$types";
 
     let { data }: { data: PageData } = $props();
@@ -15,6 +18,7 @@
     let currentSlide = $state(0);
 
     const recentPlays = $derived(data.home?.recent_plays ?? []);
+    const onRepeat = $derived(data.home?.on_repeat ?? []);
     const newAdditions = $derived(data.home?.new_additions ?? []);
 
     function playTrack(song: Song, songs: Song[]) {
@@ -45,12 +49,14 @@
                 <div class="flex gap-2">
                     <button
                         onclick={() => prevSlide()}
+                        aria-label="Previous quick picks"
                         class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center"
                     >
                         <ChevronLeft size={16} />
                     </button>
                     <button
                         onclick={() => nextSlide()}
+                        aria-label="Next quick picks"
                         class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center"
                     >
                         <ChevronRight size={16} />
@@ -68,11 +74,7 @@
                             onclick={() => startRadio(song)}
                             class="flex items-center gap-3 p-3 rounded-lg bg-zinc-900/50 hover:bg-zinc-800 group text-left"
                         >
-                            <img
-                                src={api.getArtworkUrl(song.id)}
-                                alt={song.title}
-                                class="w-12 h-12 rounded object-cover bg-zinc-800 shrink-0"
-                            />
+                            <Artwork src={api.getArtworkUrl(song.id)} class="w-12 h-12 rounded" />
                             <div class="min-w-0 flex-1">
                                 <p class="font-medium truncate text-sm">
                                     {song.title}
@@ -91,41 +93,48 @@
         </section>
     {/if}
 
+    {#snippet songCard(song: Song, songs: Song[])}
+        <Card
+            title={song.title}
+            subtitle={song.artists?.map(a => a.name).join(', ') || "Unknown"}
+            image={api.getArtworkUrl(song.id)}
+            onPlay={() => playTrack(song, songs)}
+        />
+    {/snippet}
+
     {#if recentPlays.length > 0}
-        <section>
-            <h3 class="text-2xl font-bold mb-4">Recently Played</h3>
-            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-                {#each recentPlays.slice(0, 6) as song (song.id)}
-                    <Card
-                        title={song.title}
-                        subtitle={song.artists?.map(a => a.name).join(', ') || "Unknown"}
-                        image={api.getArtworkUrl(song.id)}
-                        onPlay={() => playTrack(song, recentPlays)}
-                    />
-                {/each}
-            </div>
-        </section>
+        <Shelf title="Recently Played">
+            {#each recentPlays.slice(0, 6) as song (song.id)}
+                {@render songCard(song, recentPlays)}
+            {/each}
+        </Shelf>
+    {/if}
+
+    {#if onRepeat.length > 0}
+        <Shelf title="On Repeat">
+            {#each onRepeat as song (song.id)}
+                {@render songCard(song, onRepeat)}
+            {/each}
+        </Shelf>
     {/if}
 
     {#if newAdditions.length > 0}
-        <section>
-            <h3 class="text-2xl font-bold mb-4">New Additions</h3>
-            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-                {#each newAdditions.slice(0, 5) as album (album.id)}
-                    <Card
-                        title={album.title}
-                        subtitle="{getAlbumArtistName(album)} • {album.year || ''}"
-                        image={album.cover_path
-                            ? api.getArtworkUrl(album.id, "album")
-                            : undefined}
-                        href="/albums/{album.id}"
-                    />
-                {/each}
-            </div>
-        </section>
+        <Shelf title="New Additions">
+            {#each newAdditions.slice(0, 6) as album (album.id)}
+                <Card
+                    title={album.title}
+                    subtitle={getAlbumSubtitle(album)}
+                    image={album.cover_path
+                        ? api.getArtworkUrl(album.id, "album")
+                        : undefined}
+                    icon={Disc3}
+                    href="/albums/{album.id}"
+                />
+            {/each}
+        </Shelf>
     {/if}
 
-    {#if recentPlays.length === 0 && newAdditions.length === 0}
+    {#if recentPlays.length === 0 && onRepeat.length === 0 && newAdditions.length === 0}
         <div class="text-center py-12 text-zinc-500">
             <p class="text-lg mb-2">No music yet</p>
             <p class="text-sm">

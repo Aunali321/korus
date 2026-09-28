@@ -27,6 +27,7 @@ type createPlaylistRequest struct {
 // @Summary List playlists
 // @Tags Playlists
 // @Produce json
+// @Param owned query bool false "only the user's own playlists"
 // @Param limit query int false "max items (default 50, max 200)"
 // @Param offset query int false "offset"
 // @Success 200 {array} models.Playlist
@@ -35,7 +36,8 @@ type createPlaylistRequest struct {
 func (h *Handler) ListPlaylists(c echo.Context) error {
 	user, _ := currentUser(c)
 	limit, offset := parseLimitOffset(c, 50, 200)
-	playlists, err := h.playlists.List(c.Request().Context(), user.ID, limit, offset)
+	owned := c.QueryParam("owned") == "true"
+	playlists, err := h.playlists.List(c.Request().Context(), user.ID, owned, limit, offset)
 	if err != nil {
 		return serviceError(err, "playlist not found", "PLAYLIST_LIST_FAILED")
 	}
@@ -203,51 +205,50 @@ func (h *Handler) DeletePlaylist(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]bool{"success": true})
 }
 
-// AddPlaylistSong godoc
-// @Summary Add song to playlist
+// AddPlaylistSongs godoc
+// @Summary Add songs to playlist
+// @Description Appends in order. Songs already in the playlist and ids that do not exist are skipped.
 // @Tags Playlists
 // @Accept json
 // @Produce json
 // @Param id path int true "Playlist ID"
-// @Param body body map[string]int true "song payload"
+// @Param body body songIDsRequest true "songs"
 // @Success 200 {object} map[string]bool
 // @Failure 404 {object} map[string]string
 // @Failure 403 {object} map[string]string
 // @Router /playlists/{id}/songs [post]
 // @Security BearerAuth
-func (h *Handler) AddPlaylistSong(c echo.Context) error {
+func (h *Handler) AddPlaylistSongs(c echo.Context) error {
 	user, _ := currentUser(c)
-	ctx := c.Request().Context()
-	var payload struct {
-		SongID int64 `json:"song_id" validate:"required"`
-	}
-	if err := bindAndValidate(c, &payload); err != nil {
+	var req songIDsRequest
+	if err := bindAndValidate(c, &req); err != nil {
 		return err
 	}
-	if !h.library.SongExists(ctx, payload.SongID) {
-		return echo.NewHTTPError(http.StatusNotFound, map[string]string{"error": "song not found", "code": "NOT_FOUND"})
-	}
-	if err := h.playlists.SetSongs(ctx, user.ID, pathID(c, "id"), []int64{payload.SongID}, services.ModeAppend); err != nil {
+	if err := h.playlists.SetSongs(c.Request().Context(), user.ID, pathID(c, "id"), req.SongIDs, services.ModeAppend); err != nil {
 		return serviceError(err, "playlist not found", "PLAYLIST_ADD_FAILED")
 	}
 	return c.JSON(http.StatusOK, map[string]bool{"success": true})
 }
 
-// DeletePlaylistSong godoc
-// @Summary Remove song from playlist
+// RemovePlaylistSongs godoc
+// @Summary Remove songs from playlist
 // @Tags Playlists
+// @Accept json
 // @Produce json
 // @Param id path int true "Playlist ID"
-// @Param song_id path int true "Song ID"
+// @Param body body songIDsRequest true "songs"
 // @Success 200 {object} map[string]bool
 // @Failure 404 {object} map[string]string
 // @Failure 403 {object} map[string]string
-// @Router /playlists/{id}/songs/{song_id} [delete]
+// @Router /playlists/{id}/songs [delete]
 // @Security BearerAuth
-func (h *Handler) DeletePlaylistSong(c echo.Context) error {
+func (h *Handler) RemovePlaylistSongs(c echo.Context) error {
 	user, _ := currentUser(c)
-	err := h.playlists.RemoveSongs(c.Request().Context(), user.ID, pathID(c, "id"), []int64{pathID(c, "song_id")})
-	if err != nil {
+	var req songIDsRequest
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
+	}
+	if err := h.playlists.RemoveSongs(c.Request().Context(), user.ID, pathID(c, "id"), req.SongIDs); err != nil {
 		return serviceError(err, "playlist not found", "PLAYLIST_REMOVE_FAILED")
 	}
 	return c.JSON(http.StatusOK, map[string]bool{"success": true})

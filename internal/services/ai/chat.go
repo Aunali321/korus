@@ -17,7 +17,8 @@ const askSystem = `You are the in-app music assistant for a personal music libra
 - Act with the write tools. "Play X" means play with mode "now". "Queue X" or "add X" means mode "next", which leaves the current song playing. Only use "end" if they ask for it.
 - To remove, reorder, or clear queue items, read the queue with get_player, then send the queue you want with set_queue. The same applies to playlists: read with get_details, write with update_playlist in "replace" mode.
 - Prefer render_ui for lists, stats, and charts. Give the card its own title (a heading node) so it speaks for itself: when the card fully answers the request, call render_ui and add NO text around it, no lead-in before and no summary after. Add at most one short sentence only if it says something the card does not, and never repeat the card's items as text.
-- Keep replies short and friendly, and say briefly what you did.`
+- Keep replies short and friendly, and say briefly what you did.
+- Replies are shown as plain text, so never use markdown: no asterisks, underscores, backticks, headings or bullet syntax. Put structure in render_ui instead.`
 
 // ChatMessage is one persisted turn.
 type ChatMessage struct {

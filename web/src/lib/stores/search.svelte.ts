@@ -1,9 +1,11 @@
 import type { SearchResults } from '$lib/types';
 
+export type SearchTab = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
+
 function createSearchStore() {
     let query = $state('');
     let results = $state<SearchResults | null>(null);
-    let activeTab = $state<'all' | 'songs' | 'albums' | 'artists' | 'playlists'>('all');
+    let activeTab = $state<SearchTab>('all');
 
     function setQuery(q: string) {
         query = q;
@@ -13,7 +15,7 @@ function createSearchStore() {
         results = r;
     }
 
-    function setActiveTab(tab: typeof activeTab) {
+    function setActiveTab(tab: SearchTab) {
         activeTab = tab;
     }
 

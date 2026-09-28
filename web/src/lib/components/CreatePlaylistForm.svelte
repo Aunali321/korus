@@ -1,8 +1,7 @@
 <script lang="ts">
-    import { invalidate } from "$app/navigation";
     import { api } from "$lib/api";
     import { toast } from "$lib/stores/toast.svelte";
-    import { playlistsCache } from "$lib/stores/pageData.svelte";
+    import { playlists } from "$lib/stores/playlists.svelte";
     import type { Playlist } from "$lib/types";
 
     let {
@@ -22,10 +21,7 @@
         creating = true;
         try {
             const playlist = await api.createPlaylist(name.trim(), songIds);
-            if (playlistsCache.data) {
-                playlistsCache.set([playlist, ...playlistsCache.data]);
-            }
-            await invalidate("app:playlists");
+            playlists.created(playlist);
             name = "";
             toast.success("Playlist created");
             oncreated(playlist);

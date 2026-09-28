@@ -20,6 +20,8 @@ import (
 // ErrBusy reports that the guild already has a session in another voice channel.
 var ErrBusy = errors.New("player: session is in another voice channel")
 
+const minListen = 30 * time.Second
+
 // Track is one queued song.
 //
 // Listener is the account the play is recorded to: whoever queued the track,
@@ -241,10 +243,10 @@ func (p *Player) stopped() bool {
 }
 
 func (p *Player) record(track Track, elapsed time.Duration) {
-	seconds := int(elapsed.Seconds())
-	if track.Listener == nil || seconds == 0 {
+	if track.Listener == nil || elapsed < minListen {
 		return
 	}
+	seconds := int(elapsed.Seconds())
 	completion := 0.0
 	if total := track.Song.Seconds(); total > 0 {
 		completion = min(float64(seconds)/float64(total), 1)

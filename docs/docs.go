@@ -333,7 +333,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "SSE stream of JSON events: text, tool, action, ui, done, error",
+                        "description": "SSE stream of JSON events: conversation, text, tool, action, ui, done, error",
                         "schema": {
                             "type": "string"
                         }
@@ -532,6 +532,44 @@ const docTemplate = `{
                 }
             }
         },
+        "/artist-image/{id}": {
+            "get": {
+                "description": "Returns artist image",
+                "produces": [
+                    "image/*"
+                ],
+                "tags": [
+                    "Library"
+                ],
+                "summary": "Get artist image",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Artist ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Artist image",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/artists/{id}": {
             "get": {
                 "security": [
@@ -575,16 +613,21 @@ const docTemplate = `{
                 }
             }
         },
-        "/artists/{id}/image": {
+        "/artists/{id}/radio-seed": {
             "get": {
-                "description": "Returns artist image",
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The user's most played track by the artist, or the artist's earliest added track. Clients play it and build the radio from it with /radio/{id}.",
                 "produces": [
-                    "image/*"
+                    "application/json"
                 ],
                 "tags": [
-                    "Library"
+                    "Radio"
                 ],
-                "summary": "Get artist image",
+                "summary": "Get the song an artist's radio starts from",
                 "parameters": [
                     {
                         "type": "integer",
@@ -596,9 +639,9 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "Artist image",
+                        "description": "OK",
                         "schema": {
-                            "type": "file"
+                            "$ref": "#/definitions/models.Song"
                         }
                     },
                     "404": {
@@ -1084,12 +1127,16 @@ const docTemplate = `{
                 }
             }
         },
-        "/favorites/songs/{id}": {
+        "/favorites/songs": {
             "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ],
+                "description": "Adds nothing when any id does not exist.",
+                "consumes": [
+                    "application/json"
                 ],
                 "produces": [
                     "application/json"
@@ -1097,14 +1144,16 @@ const docTemplate = `{
                 "tags": [
                     "Favorites"
                 ],
-                "summary": "Favorite song",
+                "summary": "Favorite songs",
                 "parameters": [
                     {
-                        "type": "integer",
-                        "description": "Song ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
+                        "description": "songs",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.songIDsRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -1134,20 +1183,25 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "Favorites"
                 ],
-                "summary": "Unfavorite song",
+                "summary": "Unfavorite songs",
                 "parameters": [
                     {
-                        "type": "integer",
-                        "description": "Song ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
+                        "description": "songs",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.songIDsRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -1296,8 +1350,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "type": "object",
-                                "additionalProperties": true
+                                "$ref": "#/definitions/models.PlayHistory"
                             }
                         }
                     }
@@ -1368,7 +1421,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/library": {
+        "/library/albums": {
             "get": {
                 "security": [
                     {
@@ -1381,12 +1434,36 @@ const docTemplate = `{
                 "tags": [
                     "Library"
                 ],
-                "summary": "Get library overview",
+                "summary": "List library albums",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "added, title, artist or year (default added)",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "asc or desc (default desc for added, asc otherwise)",
+                        "name": "order",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "filter across title and album artist",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
-                        "description": "max items (default: all)",
+                        "description": "max items (default 100, max 500)",
                         "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "offset",
+                        "name": "offset",
                         "in": "query"
                     }
                 ],
@@ -1394,8 +1471,146 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
+                            "$ref": "#/definitions/services.Page-models_Album"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
                             "type": "object",
-                            "additionalProperties": true
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/library/artists": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Library"
+                ],
+                "summary": "List library artists",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "added or name (default added)",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "asc or desc (default desc for added, asc otherwise)",
+                        "name": "order",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "filter by name",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "max items (default 100, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/services.Page-models_Artist"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/library/songs": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Library"
+                ],
+                "summary": "List library songs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "added, title, artist, album, year or random (default added)",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "asc or desc (default desc for added, asc otherwise)",
+                        "name": "order",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "filter across title, album and artist",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "max items (default 100, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/services.Page-models_Song"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -1525,6 +1740,7 @@ const docTemplate = `{
         },
         "/player/state": {
             "get": {
+                "description": "The saved queue resolved to songs. Songs removed since the save are skipped, and queue_index is adjusted to match.",
                 "produces": [
                     "application/json"
                 ],
@@ -1536,7 +1752,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handlers.PlayerState"
+                            "$ref": "#/definitions/handlers.savedPlayerState"
                         }
                     }
                 }
@@ -1625,6 +1841,12 @@ const docTemplate = `{
                 ],
                 "summary": "List playlists",
                 "parameters": [
+                    {
+                        "type": "boolean",
+                        "description": "only the user's own playlists",
+                        "name": "owned",
+                        "in": "query"
+                    },
                     {
                         "type": "integer",
                         "description": "max items (default 50, max 200)",
@@ -2039,6 +2261,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "Appends in order. Songs already in the playlist and ids that do not exist are skipped.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2048,7 +2271,7 @@ const docTemplate = `{
                 "tags": [
                     "Playlists"
                 ],
-                "summary": "Add song to playlist",
+                "summary": "Add songs to playlist",
                 "parameters": [
                     {
                         "type": "integer",
@@ -2058,15 +2281,12 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "song payload",
+                        "description": "songs",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "integer"
-                            }
+                            "$ref": "#/definitions/handlers.songIDsRequest"
                         }
                     }
                 ],
@@ -2099,14 +2319,15 @@ const docTemplate = `{
                         }
                     }
                 }
-            }
-        },
-        "/playlists/{id}/songs/{song_id}": {
+            },
             "delete": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
+                ],
+                "consumes": [
+                    "application/json"
                 ],
                 "produces": [
                     "application/json"
@@ -2114,7 +2335,7 @@ const docTemplate = `{
                 "tags": [
                     "Playlists"
                 ],
-                "summary": "Remove song from playlist",
+                "summary": "Remove songs from playlist",
                 "parameters": [
                     {
                         "type": "integer",
@@ -2124,11 +2345,13 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "type": "integer",
-                        "description": "Song ID",
-                        "name": "song_id",
-                        "in": "path",
-                        "required": true
+                        "description": "songs",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.songIDsRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -2444,6 +2667,12 @@ const docTemplate = `{
                         "description": "hour|today|week|month|year|all_time",
                         "name": "period",
                         "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "listener's offset from UTC in minutes (default: server zone)",
+                        "name": "utc_offset",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2499,6 +2728,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "year|all_time",
                         "name": "period",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "listener's offset from UTC in minutes (default: server zone)",
+                        "name": "utc_offset",
                         "in": "query"
                     }
                 ],
@@ -2772,6 +3007,49 @@ const docTemplate = `{
                 }
             }
         },
+        "/stream/{id}/token": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Signs a token that streams one song. Pass it as the token query parameter on stream, manifest, segment and download URLs.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Streaming"
+                ],
+                "summary": "Issue a media token",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Song ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.MediaToken"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/stream/{id}/{segment}.m4s": {
             "get": {
                 "security": [
@@ -2862,6 +3140,11 @@ const docTemplate = `{
         },
         "/streaming/options": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Returns available formats, bitrates, and streaming capabilities",
                 "produces": [
                     "application/json"
@@ -3067,6 +3350,41 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.savedPlayerState": {
+            "type": "object",
+            "properties": {
+                "current_song_id": {
+                    "type": "integer"
+                },
+                "progress": {
+                    "type": "number"
+                },
+                "queue_index": {
+                    "type": "integer"
+                },
+                "songs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Song"
+                    }
+                }
+            }
+        },
+        "handlers.songIDsRequest": {
+            "type": "object",
+            "required": [
+                "song_ids"
+            ],
+            "properties": {
+                "song_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
         "models.Album": {
             "type": "object",
             "properties": {
@@ -3228,6 +3546,17 @@ const docTemplate = `{
                 }
             }
         },
+        "models.MediaToken": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "string"
+                },
+                "token": {
+                    "type": "string"
+                }
+            }
+        },
         "models.PeriodRange": {
             "type": "object",
             "properties": {
@@ -3236,6 +3565,35 @@ const docTemplate = `{
                 },
                 "start": {
                     "type": "string"
+                }
+            }
+        },
+        "models.PlayHistory": {
+            "type": "object",
+            "properties": {
+                "completion_rate": {
+                    "type": "number"
+                },
+                "duration_listened": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "played_at": {
+                    "type": "string"
+                },
+                "song": {
+                    "$ref": "#/definitions/models.Song"
+                },
+                "song_id": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -3496,6 +3854,48 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "unique_songs": {
+                    "type": "integer"
+                }
+            }
+        },
+        "services.Page-models_Album": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Album"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "services.Page-models_Artist": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Artist"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "services.Page-models_Song": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Song"
+                    }
+                },
+                "total": {
                     "type": "integer"
                 }
             }

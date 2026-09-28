@@ -25,7 +25,7 @@ export interface Song {
     album_id: number;
     album?: Album;
     artists?: Artist[];
-    duration: number;
+    duration?: number;
     track_number?: number;
     file_path?: string;
     lyrics?: string;
@@ -41,11 +41,10 @@ export interface Playlist {
     user_id: number;
     cover_path?: string;
     first_song_id?: number;
-    owner?: { id: number; username: string };
+    owner: { id: number; username: string };
     songs?: Song[];
-    song_count?: number;
-    created_at?: string;
-    updated_at?: string;
+    song_count: number;
+    created_at: string;
 }
 
 export interface User {
@@ -59,11 +58,92 @@ export interface User {
 
 export interface PlayHistory {
     id: number;
+    user_id: number;
+    song_id: number;
     song: Song;
     played_at: string;
     duration_listened: number;
     completion_rate: number;
     source?: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+
+export type SortOrder = 'asc' | 'desc';
+export type SongSort = 'added' | 'title' | 'artist' | 'album' | 'year' | 'random';
+export type AlbumSort = 'added' | 'title' | 'artist' | 'year';
+export type ArtistSort = 'added' | 'name';
+
+export interface BrowseQuery<S extends string> {
+  sort: S;
+  order: SortOrder;
+  q: string;
+}
+
+export interface PlayerState {
+  current_song_id: number | null;
+  songs: Song[];
+  queue_index: number;
+  progress: number;
+}
+
+// A queued song. The key tells apart the same song queued more than once.
+export interface QueueEntry {
+  key: number;
+  song: Song;
+}
+
+export interface SavedPlayerState {
+  current_song_id: number | null;
+  queue: number[];
+  queue_index: number;
+  progress: number;
+}
+
+export interface Conversation {
+  id: number;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface Wrapped {
+  html: string;
+  period_type: string;
+  period_key: string;
+  cached: boolean;
+}
+
+export interface HomeData {
+  recent_plays: Song[];
+  on_repeat: Song[];
+  new_additions: Album[];
+}
+
+export interface FavoritesData {
+  songs: Song[];
+  albums: Album[];
+  artists: Artist[];
+}
+
+export type AlbumDetail = Album & { songs: Song[] };
+
+export interface ArtistDetail {
+  id: number;
+  name: string;
+  bio?: string;
+  image_path?: string;
+  mbid?: string;
+  albums: Album[];
+  songs: Song[];
 }
 
 export interface SearchResults {
@@ -73,70 +153,51 @@ export interface SearchResults {
     playlists: Playlist[];
 }
 
+export interface Bucket {
+    label: string;
+    value: number;
+}
+
+export interface ListeningPatterns {
+    by_hour: Bucket[];
+    by_day: Bucket[];
+    by_month: Bucket[];
+}
+
+export interface DiscoveryStats {
+    new_artists: number;
+    new_songs: number;
+    exploration_rate: number;
+}
+
 export interface Stats {
+    period: { start: string; end: string };
     total_plays: number;
     total_duration: number;
     unique_songs: number;
     unique_artists: number;
-    top_songs: Array<{ song: Song; play_count: number; total_time?: number; avg_completion?: number }>;
-    top_artists: Array<{ artist: Artist; play_count: number; total_time?: number }>;
-    top_albums: Array<{ album: Album; play_count: number; total_time?: number; completion_rate?: number }>;
-    top_genres?: Array<{ genre: string; play_count: number }>;
-    listening_by_hour?: Record<string, number>;
-    listening_by_day?: Record<string, number>;
-}
-
-export interface WrappedSong {
-    id: number;
-    title: string;
-    artist?: { id: number; name: string };
-    plays: number;
-}
-
-export interface WrappedArtist {
-    id: number;
-    name: string;
-    plays: number;
-}
-
-export interface WrappedAlbum {
-    id: number;
-    title: string;
-    artist?: { id: number; name: string };
-    plays: number;
-}
-
-export interface WrappedData {
-    period: string;
-    top_songs: WrappedSong[];
-    top_artists: WrappedArtist[];
-    top_albums: WrappedAlbum[];
-    total_minutes: number;
-    total_plays: number;
-    days_listened: number;
-    avg_plays_per_day: number;
-    unique_songs: number;
-    unique_artists: number;
-    new_artists_discovered: number;
+    unique_albums: number;
+    top_songs: Array<{ song: Song; play_count: number; total_time: number; avg_completion: number }>;
+    top_artists: Array<{ artist: Artist; play_count: number; total_time: number; unique_songs: number }>;
+    top_albums: Array<{ album: Album; play_count: number; total_time: number; completion_rate: number }>;
+    top_genres: Array<{ genre: string; play_count: number }>;
+    listening_patterns: ListeningPatterns;
+    discovery: DiscoveryStats;
 }
 
 export interface Insights {
     current_streak: number;
     longest_streak: number;
-    trends: Array<{ label: string; value: number; change?: number }>;
-    fun_facts: string[];
 }
 
-export interface ScanJob {
-    id: string;
-    status: 'pending' | 'running' | 'completed' | 'failed';
-    phase: 'scanning' | 'enriching' | 'processing' | 'reconciling' | 'cleanup' | 'playlists' | 'completed';
+export interface ScanStatus {
+    status: 'idle' | 'running' | 'completed' | 'failed';
+    phase: 'idle' | 'scanning' | 'enriching' | 'processing' | 'reconciling' | 'cleanup' | 'playlists' | 'completed';
     progress: number;
     total: number;
     current_file?: string;
     started_at?: string;
-    finished_at?: string;
-    error?: string;
+    completed_at?: string;
 }
 
 export interface SystemInfo {
@@ -146,6 +207,21 @@ export interface SystemInfo {
     total_songs: number;
     total_albums: number;
     total_artists: number;
+    total_users: number;
+    media_root: string;
+    go_version: string;
+    hostname: string;
+}
+
+export interface MediaToken {
+    token: string;
+    expires_at: string;
+}
+
+export interface Lyrics {
+    lyrics: string;
+    synced: string;
+    source: string;
 }
 
 export type RepeatMode = 'off' | 'one' | 'all';
@@ -160,6 +236,7 @@ export interface StreamingOptions {
     formats: StreamingFormat[];
     ffmpeg_available: boolean;
     original_enabled: boolean;
+    hls_enabled: boolean;
 }
 
 export type StreamingPreset = 'original' | 'lossless' | 'very_high' | 'high' | 'medium' | 'low' | 'custom';
@@ -188,4 +265,26 @@ export function getAlbumArtistName(album: { artist?: Artist | null; artist_id?: 
     if (album.artist?.name) return album.artist.name;
     if (album.artist_id === null) return 'Various Artists';
     return 'Unknown Artist';
+}
+
+export function getAlbumSubtitle(album: Album): string {
+  return [getAlbumArtistName(album), album.year].filter(Boolean).join(' • ');
+}
+
+export function countLabel(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+export function timeAgo(timestamp: string): string {
+  const date = new Date(timestamp);
+  const diff = Date.now() - date.getTime();
+  const mins = Math.floor(diff / 60000);
+  const hours = Math.floor(diff / 3600000);
+  const days = Math.floor(diff / 86400000);
+
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  if (hours < 24) return `${hours}h ago`;
+  if (days < 7) return `${days}d ago`;
+  return date.toLocaleDateString();
 }

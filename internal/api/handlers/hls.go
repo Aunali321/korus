@@ -378,6 +378,7 @@ func (h *HLSHandler) Download(c echo.Context) error {
 // @Produce json
 // @Success 200 {object} map[string]interface{}
 // @Router /streaming/options [get]
+// @Security BearerAuth
 func (h *HLSHandler) StreamingOptions(c echo.Context) error {
 	ffmpegAvailable := true
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
@@ -584,7 +585,7 @@ func hlsExtractArtwork(audioPath string) (string, error) {
 // @Param id path int true "Artist ID"
 // @Success 200 {file} binary "Artist image"
 // @Failure 404 {object} map[string]string
-// @Router /artists/{id}/image [get]
+// @Router /artist-image/{id} [get]
 func (h *HLSHandler) ArtistImage(c echo.Context) error {
 	ctx := c.Request().Context()
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)

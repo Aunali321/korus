@@ -1,51 +1,46 @@
 <script lang="ts">
-    import { VList } from "virtua/svelte";
+    import MicVocal from "@lucide/svelte/icons/mic-vocal";
     import { api } from "$lib/api";
-    import { library } from "$lib/stores/library.svelte";
+    import { browse } from "$lib/stores/browse.svelte";
     import Card from "$lib/components/Card.svelte";
+    import CardGrid from "$lib/components/CardGrid.svelte";
+    import PagedView from "$lib/components/PagedView.svelte";
+    import BrowseToolbar from "$lib/components/BrowseToolbar.svelte";
+    import { countLabel } from "$lib/types";
+    import type { PageData } from "./$types";
 
-    let innerWidth = $state(0);
+    let { data }: { data: PageData } = $props();
 
-    const columnCount = $derived(
-        innerWidth >= 1024 ? 6 :
-        innerWidth >= 768 ? 4 : 2
-    );
-
-    const rows = $derived.by(() => {
-        const result = [];
-        for (let i = 0; i < library.artists.length; i += columnCount) {
-            result.push(library.artists.slice(i, i + columnCount));
-        }
-        return result;
-    });
+    const artists = $derived(data.artists);
 </script>
 
-<svelte:window bind:innerWidth />
+<div class="flex-1 min-h-0 flex flex-col gap-4 p-4 md:p-6">
+    <div>
+        <h2 class="text-2xl md:text-3xl font-bold mb-1">Artists</h2>
+        <p class="text-zinc-400 text-sm md:text-base min-h-[1.5em]">
+            {#if artists.total !== null}
+                {countLabel(artists.total, "artist")}{data.query.q ? " matching" : ""}
+            {/if}
+        </p>
+    </div>
 
-<div class="p-6 space-y-6">
-    <h2 class="text-3xl font-bold">Artists</h2>
+    <BrowseToolbar browser={browse.artists} query={data.query} noun="artists" />
 
-    {#if library.artists.length > 0}
-        {#if innerWidth > 0}
-            <VList data={rows} style="height: calc(100vh - 220px);" getKey={(_, i) => i}>
-                {#snippet children(row, _rowIndex)}
-                    <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 pb-4">
-                        {#each row as artist (artist.id)}
-                            <Card
-                                title={artist.name}
-                                subtitle="Artist"
-                                image={artist.image_path ? api.getArtistImageUrl(artist.id) : undefined}
-                                href="/artists/{artist.id}"
-                                rounded
-                            />
-                        {/each}
-                    </div>
-                {/snippet}
-            </VList>
-        {/if}
-    {:else}
-        <div class="text-center py-12 text-zinc-500">
-            <p>No artists found</p>
-        </div>
-    {/if}
+    <PagedView pager={artists} noun="artists">
+        <CardGrid items={artists.items} getKey={(artist) => artist.id} onend={artists.more}>
+            {#snippet children(artist)}
+                <Card
+                    title={artist.name}
+                    subtitle="Artist"
+                    image={artist.image_path ? api.getArtistImageUrl(artist.id) : undefined}
+                    icon={MicVocal}
+                    href="/artists/{artist.id}"
+                    rounded
+                />
+            {/snippet}
+        </CardGrid>
+        {#snippet empty()}
+            <p>{data.query.q ? `No artists match "${data.query.q}"` : "No artists in library"}</p>
+        {/snippet}
+    </PagedView>
 </div>

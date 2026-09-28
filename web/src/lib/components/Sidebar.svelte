@@ -14,6 +14,7 @@
 	import Shield from "@lucide/svelte/icons/shield";
 	import X from "@lucide/svelte/icons/x";
 	import { auth } from "$lib/stores/auth.svelte";
+	import { modal } from "$lib/modal";
 
 	let { isOpen = false, onClose = () => {} }: { isOpen?: boolean; onClose?: () => void } = $props();
 
@@ -48,24 +49,25 @@
 		class="fixed inset-0 bg-black/50 z-40 md:hidden"
 		onclick={onClose}
 		aria-label="Close menu"
+		tabindex="-1"
 	></button>
 {/if}
 
-<!-- Sidebar -->
-<div class="
+<!-- On phones the sidebar is a modal drawer; hidden, it leaves the tab order. -->
+<div
+	role={isOpen ? "dialog" : undefined}
+	aria-modal={isOpen ? "true" : undefined}
+	aria-label={isOpen ? "Menu" : undefined}
+	{@attach isOpen && modal(onClose)}
+	class="
 	fixed inset-y-0 left-0 z-50 w-64 bg-zinc-950 border-r border-zinc-800 flex flex-col h-full
-	transform transition-transform duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform
-	md:relative md:translate-x-0
-	{isOpen ? 'translate-x-0' : '-translate-x-full'}
+	slide-panel md:relative md:translate-x-0
+	{isOpen ? 'translate-x-0' : '-translate-x-full max-md:slide-closed'}
 ">
 	<div class="p-6 border-b border-zinc-800 flex items-center justify-between">
 		<div class="flex items-center gap-2">
-			<img src="/logo.svg" alt="Korus" class="w-7 h-7" />
-			<h1
-				class="text-2xl font-bold bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent"
-			>
-				Korus
-			</h1>
+			<img src="/logo.svg" alt="" class="size-9" />
+			<h1 class="text-2xl font-semibold tracking-tight text-zinc-100">Korus</h1>
 		</div>
 		<button
 			onclick={onClose}

@@ -36,10 +36,12 @@ function createFavoritesStore() {
     }
 
     // applyLocal reflects a change that already happened on the server.
-    function applyLocal(kind: FavoriteKind, id: number, on: boolean) {
+    function applyLocal(kind: FavoriteKind, ids: number[], on: boolean) {
         const next = new Set(idsFor(kind));
-        if (on) next.add(id);
-        else next.delete(id);
+        for (const id of ids) {
+            if (on) next.add(id);
+            else next.delete(id);
+        }
 
         if (kind === 'song') songIds = next;
         else if (kind === 'album') albumIds = next;
@@ -49,21 +51,27 @@ function createFavoritesStore() {
         invalidate('app:favorites');
     }
 
-    function callApi(kind: FavoriteKind, id: number, on: boolean): Promise<unknown> {
-        if (kind === 'song') return on ? api.favoriteSong(id) : api.unfavoriteSong(id);
-        if (kind === 'album') return on ? api.favoriteAlbum(id) : api.unfavoriteAlbum(id);
-        return on ? api.followArtist(id) : api.unfollowArtist(id);
+    async function commit(kind: FavoriteKind, ids: number[], on: boolean, send: () => Promise<unknown>): Promise<boolean> {
+        try {
+            await send();
+            applyLocal(kind, ids, on);
+            return true;
+        } catch (err) {
+            console.error(`Failed to update ${kind} favorites:`, err);
+            return false;
+        }
     }
 
-    async function set(kind: FavoriteKind, id: number, on: boolean): Promise<boolean> {
-        try {
-            await callApi(kind, id, on);
-            applyLocal(kind, id, on);
-            return on;
-        } catch (err) {
-            console.error(`Failed to update ${kind} favorite:`, err);
-            return idsFor(kind).has(id);
-        }
+    function setSongs(ids: number[], on: boolean): Promise<boolean> {
+        return commit('song', ids, on, () => (on ? api.favoriteSongs(ids) : api.unfavoriteSongs(ids)));
+    }
+
+    function setAlbum(id: number, on: boolean): Promise<boolean> {
+        return commit('album', [id], on, () => (on ? api.favoriteAlbum(id) : api.unfavoriteAlbum(id)));
+    }
+
+    function setArtist(id: number, on: boolean): Promise<boolean> {
+        return commit('artist', [id], on, () => (on ? api.followArtist(id) : api.unfollowArtist(id)));
     }
 
     function isFavorite(songId: number): boolean {
@@ -92,12 +100,12 @@ function createFavoritesStore() {
         isFavorite,
         isAlbumFavorite,
         isArtistFollowed,
-        toggle: (songId: number) => set('song', songId, !songIds.has(songId)),
-        toggleAlbum: (albumId: number) => set('album', albumId, !albumIds.has(albumId)),
-        toggleArtist: (artistId: number) => set('artist', artistId, !artistIds.has(artistId)),
-        set,
+        toggle: (songId: number) => setSongs([songId], !songIds.has(songId)),
+        toggleAlbum: (albumId: number) => setAlbum(albumId, !albumIds.has(albumId)),
+        toggleArtist: (artistId: number) => setArtist(artistId, !artistIds.has(artistId)),
+        setSongs,
         // applyRemote records a change made elsewhere, such as by the assistant.
-        applyRemote: applyLocal,
+        applyRemote: (kind: FavoriteKind, id: number, on: boolean) => applyLocal(kind, [id], on),
         reset
     };
 }

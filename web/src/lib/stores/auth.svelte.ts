@@ -1,16 +1,19 @@
 import type { User } from '$lib/types';
-import { api, setTokens, clearTokens } from '$lib/api';
+import { api, setTokens, clearTokens, onSessionExpired } from '$lib/api';
 import { favorites } from './favorites.svelte';
-import { library } from './library.svelte';
+import { browse } from './browse.svelte';
+import { playlists } from './playlists.svelte';
 import { settings } from './settings.svelte';
 import { player } from './player.svelte';
+import { ask } from './ask.svelte';
+import { search } from './search.svelte';
 import {
     homeCache,
     favoritesPageCache,
-    playlistsCache,
     albumDetailCache,
     artistDetailCache,
     playlistDetailCache,
+    statsCache,
 } from './pageData.svelte';
 
 let initPromise: Promise<void> | null = null;
@@ -73,27 +76,37 @@ function createAuthStore() {
 
     function logout() {
         api.logout().catch(() => { });
+        endSession();
+    }
+
+    function endSession() {
         clearTokens();
         user = null;
         isAuthenticated = false;
         initPromise = null;
         favorites.reset();
-        library.reset();
+        browse.reset();
         settings.reset();
         player.reset();
         homeCache.invalidate();
         favoritesPageCache.invalidate();
-        playlistsCache.invalidate();
+        playlists.reset();
         albumDetailCache.invalidate();
         artistDetailCache.invalidate();
         playlistDetailCache.invalidate();
+        statsCache.invalidate();
+        ask.reset();
+        search.reset();
     }
+
+    onSessionExpired(endSession);
 
     return {
         get user() { return user; },
         get isAuthenticated() { return isAuthenticated; },
         get isLoading() { return isLoading; },
         get isAdmin() { return user?.role === 'admin'; },
+        owns(ownerId: number) { return user?.id === ownerId; },
         init,
         waitForInit,
         login,

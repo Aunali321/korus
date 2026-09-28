@@ -149,6 +149,29 @@ func (h *Handler) CompleteOnboarding(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]bool{"success": true})
 }
 
+// MediaToken godoc
+// @Summary Issue a media token
+// @Description Signs a token that streams one song. Pass it as the token query parameter on stream, manifest, segment and download URLs.
+// @Tags Streaming
+// @Produce json
+// @Param id path int true "Song ID"
+// @Success 200 {object} models.MediaToken
+// @Failure 404 {object} map[string]string
+// @Router /stream/{id}/token [get]
+// @Security BearerAuth
+func (h *Handler) MediaToken(c echo.Context) error {
+	session := c.Get("session").(models.Session)
+	songID := pathID(c, "id")
+	if !h.library.SongExists(c.Request().Context(), songID) {
+		return echo.NewHTTPError(http.StatusNotFound, map[string]string{"error": "song not found", "code": "NOT_FOUND"})
+	}
+	token, err := h.auth.IssueMediaToken(session, songID)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, map[string]string{"error": err.Error(), "code": "MEDIA_TOKEN_FAILED"})
+	}
+	return c.JSON(http.StatusOK, token)
+}
+
 func currentUser(c echo.Context) (models.User, error) {
 	v := c.Get("user")
 	if v == nil {

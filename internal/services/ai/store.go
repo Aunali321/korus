@@ -37,8 +37,20 @@ func (s *Service) AppendMessage(ctx context.Context, convID int64, role, content
 // model's context; older turns stay stored but are not sent.
 const maxHistoryMessages = 40
 
+// LoadHistory returns the recent turns replayed into the model's context.
 func (s *Service) LoadHistory(ctx context.Context, convID int64) ([]ChatMessage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT role, content FROM ai_messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?`, convID, maxHistoryMessages)
+	return s.messages(ctx, convID, maxHistoryMessages)
+}
+
+// Messages returns a whole conversation, oldest first, for display.
+func (s *Service) Messages(ctx context.Context, convID int64) ([]ChatMessage, error) {
+	return s.messages(ctx, convID, -1)
+}
+
+// messages returns the last limit messages oldest first; a negative limit
+// returns them all.
+func (s *Service) messages(ctx context.Context, convID int64, limit int) ([]ChatMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT role, content FROM ai_messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?`, convID, limit)
 	if err != nil {
 		return nil, err
 	}

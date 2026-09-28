@@ -11,7 +11,9 @@
 	import Toast from "$lib/components/Toast.svelte";
 	import Onboarding from "$lib/components/Onboarding.svelte";
 	import ContextMenu from "$lib/components/ContextMenu.svelte";
+	import SelectionBar from "$lib/components/SelectionBar.svelte";
 	import CommandPalette from "$lib/components/CommandPalette.svelte";
+	import NavigationProgress from "$lib/components/NavigationProgress.svelte";
 	import Menu from "@lucide/svelte/icons/menu";
 
 	let { children } = $props();
@@ -21,7 +23,7 @@
 	let showOnboarding = $state(false);
 	let showSidebar = $state(false);
 
-	const publicRoutes = ["/login", "/register", "/setup"];
+	const publicRoutes = ["/login", "/register"];
 	const isPublicRoute = $derived(
 		publicRoutes.some((r) => $page.url.pathname.startsWith(r))
 	);
@@ -33,11 +35,14 @@
 	);
 
 	// Native View Transitions API — cross-fade routes without remounting.
+	// A change of query on the same page (a list's sort or filter) is not a
+	// new page, so it updates in place.
 	onNavigate((navigation) => {
 		const doc = document as Document & {
 			startViewTransition?: (cb: () => void | Promise<void>) => unknown;
 		};
 		if (!doc.startViewTransition) return;
+		if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
 
 		return new Promise<void>((resolve) => {
 			doc.startViewTransition!(async () => {
@@ -74,6 +79,8 @@
 	<meta name="description" content="Self-hosted music streaming" />
 </svelte:head>
 
+<NavigationProgress />
+
 {#if auth.isAuthenticated && !isPublicRoute}
 	<div
 		class="h-screen h-[100dvh] bg-black text-zinc-100 flex flex-col overflow-hidden font-sans"
@@ -81,7 +88,7 @@
 		<div class="flex flex-1 min-h-0 overflow-hidden">
 			<Sidebar isOpen={showSidebar} onClose={() => (showSidebar = false)} />
 			<main
-				class="flex-1 overflow-y-auto scrollbar-thin bg-gradient-to-b from-zinc-900 to-black pb-[100px] md:pb-0"
+				class="flex-1 flex flex-col overflow-y-auto scrollbar-thin bg-gradient-to-b from-zinc-900 to-black pb-[100px] md:pb-0"
 			>
 				<div class="sticky top-0 z-30 bg-zinc-900/95 backdrop-blur border-b border-zinc-800 px-4 py-3 flex items-center gap-3 md:hidden">
 					<button
@@ -101,6 +108,7 @@
 			<Queue isOpen={showQueue} onClose={() => (showQueue = false)} />
 			<Lyrics isOpen={showLyrics} onClose={() => (showLyrics = false)} />
 		</div>
+		<SelectionBar />
 		<Player onToggleQueue={() => (showQueue = !showQueue)} onToggleLyrics={() => (showLyrics = !showLyrics)} />
 		<Toast />
 		<ContextMenu />

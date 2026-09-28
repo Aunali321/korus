@@ -56,7 +56,7 @@ function createSettingsStore() {
             ]);
             shuffle = remote.shuffle;
             repeat = remote.repeat as RepeatMode;
-            radioEnabled = (health as { radio_enabled?: boolean }).radio_enabled ?? false;
+            radioEnabled = health.radio_enabled;
             saveLocal();
             loaded = true;
         } catch {

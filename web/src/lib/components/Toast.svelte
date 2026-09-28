@@ -21,22 +21,28 @@
     };
 </script>
 
-<div class="fixed bottom-28 right-4 z-50 flex flex-col gap-2">
+<div
+    role="region"
+    aria-label="Notifications"
+    aria-live="polite"
+    class="fixed bottom-28 inset-x-4 sm:left-auto z-50 flex flex-col items-end gap-2 pointer-events-none"
+>
     {#each toast.toasts as t (t.id)}
         {@const Icon = icons[t.type]}
         <div
             in:fly={{ x: 24, duration: 320, easing: cubicOut }}
             out:fade={{ duration: 180 }}
             animate:flip={{ duration: 320 }}
-            class="flex items-center gap-3 px-4 py-3 rounded-lg border backdrop-blur-sm shadow-lg shadow-black/30 {colors[
+            class="pointer-events-auto max-w-sm flex items-center gap-3 px-4 py-3 rounded-lg border backdrop-blur-sm shadow-lg shadow-black/30 {colors[
                 t.type
             ]}"
         >
-            <Icon size={18} />
+            <Icon size={18} aria-hidden="true" class="shrink-0" />
             <span class="text-sm">{t.message}</span>
             <button
                 onclick={() => toast.remove(t.id)}
-                class="p-1 hover:opacity-70"
+                aria-label="Dismiss notification"
+                class="p-1 shrink-0 hover:opacity-70"
             >
                 <X size={14} />
             </button>

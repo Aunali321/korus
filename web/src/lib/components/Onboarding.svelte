@@ -5,10 +5,12 @@
     import Music from "@lucide/svelte/icons/music";
     import Settings from "@lucide/svelte/icons/settings";
     import FolderSync from "@lucide/svelte/icons/folder-sync";
-    import { fade, fly, scale } from "svelte/transition";
+    import { fade, scale } from "svelte/transition";
     import { cubicOut } from "svelte/easing";
     import { api } from "$lib/api";
     import { settings } from "$lib/stores/settings.svelte";
+    import { toast } from "$lib/stores/toast.svelte";
+    import { modal } from "$lib/modal";
     import type { StreamingPreset } from "$lib/types";
 
     let { onComplete }: { onComplete: () => void } = $props();
@@ -20,7 +22,7 @@
 
     const presets: { value: StreamingPreset; label: string; desc: string }[] = [
         { value: "original", label: "Original", desc: "No transcoding, highest quality" },
-        { value: "lossless", label: "Lossless", desc: "WAV format, large files" },
+        { value: "lossless", label: "Lossless", desc: "FLAC format, large files" },
         { value: "very_high", label: "Very High", desc: "Opus 256kbps" },
         { value: "high", label: "High", desc: "Opus 192kbps" },
         { value: "medium", label: "Medium", desc: "Opus 128kbps, balanced" },
@@ -44,7 +46,7 @@
         try {
             await api.startScan();
             pollScanStatus();
-        } catch (e) {
+        } catch {
             scanStatus = "Failed to start scan";
             scanning = false;
         }
@@ -71,6 +73,7 @@
                 scanning = false;
             }
         } catch {
+            scanStatus = "Lost track of the scan. You can follow it in Settings.";
             scanning = false;
         }
     }
@@ -78,8 +81,8 @@
     async function finish() {
         try {
             await api.completeOnboarding();
-        } catch (e) {
-            console.error("Failed to complete onboarding:", e);
+        } catch {
+            toast.error("Couldn't save that setup is done; it will show again next time");
         }
         onComplete();
     }
@@ -100,10 +103,15 @@
 >
     <div
         in:scale={{ duration: 360, start: 0.94, opacity: 0, easing: cubicOut }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Set up Korus"
+        {@attach modal(finish)}
         class="bg-zinc-900 border border-zinc-800 rounded-xl max-w-lg w-full p-6 relative shadow-2xl shadow-black/50"
     >
         <button
             onclick={finish}
+            aria-label="Skip setup"
             class="absolute top-4 right-4 p-1 text-zinc-500 hover:text-zinc-300"
         >
             <X size={20} />

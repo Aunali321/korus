@@ -210,7 +210,7 @@ func (s *Service) writeTools(userID int64) []agent.Tool {
 			},
 			Run: func(ctx context.Context, _ string, a favoriteArgs, _ agent.UpdateFunc) (agent.ToolResult, error) {
 				on := a.On == nil || *a.On
-				if err := s.library.SetFavorite(ctx, userID, services.EntityKind(a.Type), a.ID, on); err != nil {
+				if err := s.library.SetFavorites(ctx, userID, services.EntityKind(a.Type), []int64{a.ID}, on); err != nil {
 					return toolFailure(err, fmt.Sprintf("No %s with id %d.", a.Type, a.ID)), nil
 				}
 				verb := map[bool]map[string]string{

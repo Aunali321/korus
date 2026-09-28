@@ -7,18 +7,23 @@
     import { auth } from "$lib/stores/auth.svelte";
     import { settings } from "$lib/stores/settings.svelte";
     import { toast } from "$lib/stores/toast.svelte";
-    import { library } from "$lib/stores/library.svelte";
+    import { browse } from "$lib/stores/browse.svelte";
+    import { playlists } from "$lib/stores/playlists.svelte";
     import { api, setApiUrl } from "$lib/api";
     import { goto } from "$app/navigation";
-    import type { StreamingOptions, StreamingPreset, ScanJob } from "$lib/types";
+    import { onMount } from "svelte";
+    import type { StreamingOptions, StreamingPreset, ScanStatus } from "$lib/types";
 
     let apiUrl = $state("");
     let showAdvanced = $state(false);
     let streamingOptions = $state<StreamingOptions | null>(null);
     let customFormat = $state("opus");
     let customBitrate = $state(128);
-    let scanJob = $state<ScanJob | null>(null);
+    let scanJob = $state<ScanStatus | null>(null);
     let scanning = $state(false);
+    let optionsFailed = $state(false);
+    let scanFailed = $state(false);
+    let watchingScan = false;
 
     const phaseLabels: Record<string, string> = {
         scanning: "Scanning files",
@@ -53,21 +58,48 @@
         }
     });
 
-    $effect(() => {
-        api.getStreamingOptions().then((opts) => {
-            streamingOptions = opts;
-        }).catch(() => {
-            // ignore
-        });
-        api.getScanStatus().then((status) => {
-            if (status.status === "running") {
-                scanJob = status;
-                pollScanStatus();
-            }
-        }).catch(() => {
-            // ignore
-        });
+    onMount(() => {
+        loadStreamingOptions();
+        followScan();
     });
+
+    async function loadStreamingOptions() {
+        optionsFailed = false;
+        try {
+            streamingOptions = await api.getStreamingOptions();
+        } catch {
+            optionsFailed = true;
+        }
+    }
+
+    // followScan polls while a scan runs, one it started or one already
+    // running when the page opened.
+    async function followScan() {
+        scanFailed = false;
+        let status: ScanStatus;
+        try {
+            status = await api.getScanStatus();
+        } catch {
+            scanFailed = true;
+            return;
+        }
+        if (status.status === "running") {
+            watchingScan = true;
+            scanJob = status;
+            setTimeout(followScan, 1000);
+            return;
+        }
+        if (!watchingScan) return;
+        watchingScan = false;
+        if (status.status === "completed") {
+            toast.success("Scan completed");
+            browse.reset();
+            playlists.reset();
+            scanJob = null;
+        } else {
+            scanJob = status;
+        }
+    }
 
     function saveApiUrl() {
         if (!apiUrl.trim()) return;
@@ -99,7 +131,8 @@
         try {
             await api.startScan();
             toast.success("Scan started");
-            pollScanStatus();
+            watchingScan = true;
+            followScan();
         } catch {
             toast.error("Failed to start scan");
         } finally {
@@ -107,25 +140,16 @@
         }
     }
 
-    async function pollScanStatus() {
-        const poll = async () => {
-            try {
-                const status = await api.getScanStatus();
-                scanJob = status;
-                if (status.status === "running") {
-                    setTimeout(poll, 1000);
-                } else if (status.status === "completed") {
-                    toast.success("Scan completed");
-                    library.invalidate();
-                    scanJob = null;
-                }
-            } catch {
-                // Ignore polling errors
-            }
-        };
-        poll();
-    }
 </script>
+
+{#snippet retry(message: string, onretry: () => void)}
+    <div role="alert" class="flex flex-wrap items-center justify-between gap-2 text-sm text-red-300 bg-red-500/10 px-3 py-2 rounded-lg">
+        {message}
+        <button onclick={onretry} class="px-3 py-1 rounded-full text-zinc-100 bg-zinc-800 hover:bg-zinc-700">
+            Try again
+        </button>
+    </div>
+{/snippet}
 
 <div class="p-4 md:p-6 space-y-8">
     <div class="flex items-center gap-3">
@@ -182,6 +206,9 @@
         <div
             class="bg-zinc-900 border border-zinc-800 rounded-xl p-4 md:p-6 space-y-4"
         >
+            {#if optionsFailed}
+                {@render retry("Couldn't load the server's streaming options.", loadStreamingOptions)}
+            {/if}
             {#if streamingOptions && !streamingOptions.ffmpeg_available}
                 <div class="text-sm text-amber-400 bg-amber-400/10 px-3 py-2 rounded-lg">
                     FFmpeg not available on server. Only original quality is supported.
@@ -282,6 +309,9 @@
                     : "Rescan Library"}
             </button>
 
+            {#if scanFailed}
+                {@render retry("Couldn't get the scan status.", followScan)}
+            {/if}
             {#if scanJob}
                 <div class="text-sm text-zinc-400">
                     <div>
@@ -316,9 +346,6 @@
                             </div>
                             {/if}
                         </div>
-                    {/if}
-                    {#if scanJob.error}
-                        <div class="text-red-400 mt-2">{scanJob.error}</div>
                     {/if}
                 </div>
             {/if}

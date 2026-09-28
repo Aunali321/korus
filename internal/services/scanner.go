@@ -37,7 +37,7 @@ type ScanStatus struct {
 	Status      string     `json:"status"`
 	Phase       string     `json:"phase"`
 	Progress    int        `json:"progress"`
-	StartedAt   time.Time  `json:"started_at"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 	CurrentFile string     `json:"current_file,omitempty"`
 	Total       int        `json:"total"`
@@ -631,6 +631,9 @@ func (s *ScannerService) Status(ctx context.Context) (ScanStatus, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT status, phase, progress, started_at, completed_at, total, current_file FROM scan_status ORDER BY id DESC LIMIT 1
 	`).Scan(&st.Status, &st.Phase, &st.Progress, &st.StartedAt, &st.CompletedAt, &st.Total, &currentFile)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ScanStatus{Status: "idle", Phase: "idle"}, nil
+	}
 	if err != nil {
 		return st, err
 	}

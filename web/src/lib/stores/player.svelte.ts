@@ -1,34 +1,40 @@
 import type Hls from 'hls.js';
-import type { RepeatMode, Song } from '$lib/types';
-import { api, getAccessToken } from '$lib/api';
+import type { PlayerState, QueueEntry, RepeatMode, SavedPlayerState, Song } from '$lib/types';
+import { api, getAccessToken, getApiUrl } from '$lib/api';
 import { settings } from './settings.svelte';
-import { library } from './library.svelte';
+import { homeCache, statsCache } from './pageData.svelte';
 
 const VOLUME_KEY = 'korus_volume';
-const STATE_KEY = 'korus_player_state';
 const SAVE_INTERVAL = 30000;
+const MIN_LISTEN_SECONDS = 30;
+const DEFAULT_VOLUME = 0.7;
 
-interface PlayerStateData {
-    currentSongId: number | null;
-    queue: number[];
-    queueIndex: number;
-    progress: number;
+let nextKey = 0;
+
+function entry(song: Song): QueueEntry {
+    return { key: nextKey++, song };
 }
 
 function createPlayerStore() {
-    let currentSong = $state<Song | null>(null);
-    let queue = $state<Song[]>([]);
-    let originalQueue: Song[] = [];
+    let queue = $state.raw<QueueEntry[]>([]);
+    let originalQueue: QueueEntry[] = [];
     let queueIndex = $state(0);
+    const current = $derived<QueueEntry | null>(queue[queueIndex] ?? null);
+    const currentSong = $derived(current?.song ?? null);
     let isPlaying = $state(false);
     let isBuffering = $state(false);
-    let volume = $state(0.7);
+    let volume = $state(DEFAULT_VOLUME);
+    let unmutedVolume = DEFAULT_VOLUME;
     let progress = $state(0);
     let duration = $state(0);
     let radioLoading = $state(false);
     let audio: HTMLAudioElement | null = null;
     let hls: Hls | null = null;
-    let playStartTime = 0;
+    let listenedMs = 0;
+    let listeningSince: number | null = null;
+    let recoveringKey: number | null = null;
+    let mediaTokenExpiresAt = 0;
+    let loadGeneration = 0;
     let initialized = $state(false);
     
     let saveTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -41,6 +47,7 @@ function createPlayerStore() {
         try {
             const stored = localStorage.getItem(VOLUME_KEY);
             if (stored) volume = parseFloat(stored);
+            if (volume > 0) unmutedVolume = volume;
         } catch {}
     }
 
@@ -49,23 +56,16 @@ function createPlayerStore() {
         localStorage.setItem(VOLUME_KEY, String(volume));
     }
 
-    function getStateData(): PlayerStateData {
+    function getStateData(): SavedPlayerState {
         return {
-            currentSongId: currentSong?.id ?? null,
-            queue: queue.map(s => s.id),
-            queueIndex,
+            current_song_id: currentSong?.id ?? null,
+            queue: queue.map((e) => e.song.id),
+            queue_index: queueIndex,
             progress: audio?.currentTime ?? progress,
         };
     }
 
-    function saveStateLocal() {
-        if (typeof localStorage === 'undefined') return;
-        localStorage.setItem(STATE_KEY, JSON.stringify(getStateData()));
-    }
-
     function saveStateDebounced() {
-        saveStateLocal();
-        
         const now = Date.now();
         if (now - lastSaveTime < 5000) {
             if (saveTimeout) clearTimeout(saveTimeout);
@@ -80,107 +80,64 @@ function createPlayerStore() {
 
     async function syncStateToServer() {
         lastSaveTime = Date.now();
-        const state = getStateData();
         try {
-            await api.savePlayerState({
-                current_song_id: state.currentSongId,
-                queue: state.queue,
-                queue_index: state.queueIndex,
-                progress: state.progress,
-            });
+            await api.savePlayerState(getStateData());
         } catch (err) {
             console.error('Failed to sync player state:', err);
         }
     }
 
-    function saveStateImmediate() {
-        saveStateLocal();
-        syncStateToServer();
-    }
-
     async function loadState() {
         if (initialized) return;
         loadVolumeLocal();
-
-        let stateData: PlayerStateData | null = null;
-
-        if (typeof localStorage !== 'undefined') {
-            try {
-                const stored = localStorage.getItem(STATE_KEY);
-                if (stored) stateData = JSON.parse(stored);
-            } catch {}
-        }
-
         try {
-            const remote = await api.getPlayerState();
-            if (remote.queue && remote.queue.length > 0) {
-                stateData = {
-                    currentSongId: remote.current_song_id,
-                    queue: remote.queue,
-                    queueIndex: remote.queue_index,
-                    progress: remote.progress,
-                };
-            }
-        } catch {}
-
-        if (stateData && stateData.queue.length > 0) {
-            await restoreState(stateData);
+            restoreState(await api.getPlayerState());
+        } catch (err) {
+            console.error('Failed to load player state:', err);
         }
-
         initialized = true;
     }
 
-    async function restoreState(state: PlayerStateData) {
-        if (!state.currentSongId) return;
-        
-        try {
-            await library.load();
-        } catch (err) {
-            console.error('Failed to load library for state restore:', err);
-            return;
-        }
-        
-        const songMap = new Map(library.songs.map(s => [s.id, s]));
+    function restoreState(state: PlayerState) {
+        const song = state.songs[state.queue_index];
+        if (!song) return;
 
-        const restoredQueue: Song[] = [];
-        for (const id of state.queue) {
-            const song = songMap.get(id);
-            if (song) restoredQueue.push(song);
-        }
-
-        if (restoredQueue.length === 0) return;
-
-        const currentSongInLibrary = songMap.get(state.currentSongId);
-        if (!currentSongInLibrary) return;
-
-        queue = restoredQueue;
-        originalQueue = [...restoredQueue];
-
-        const songIndex = queue.findIndex(s => s.id === state.currentSongId);
-        if (songIndex < 0) return;
-
-        queueIndex = songIndex;
-        currentSong = currentSongInLibrary;
+        queue = state.songs.map(entry);
+        originalQueue = queue;
+        queueIndex = state.queue_index;
 
         initAudio();
-        duration = currentSong.duration || 0;
+        duration = song.duration || 0;
         progress = state.progress || 0;
-        loadSong(currentSong, state.progress);
+        loadSong(song, state.progress, false);
+    }
+
+    function startListening() {
+        listeningSince ??= performance.now();
+    }
+
+    function stopListening() {
+        if (listeningSince === null) return;
+        listenedMs += performance.now() - listeningSince;
+        listeningSince = null;
     }
 
     function recordHistory() {
-        if (!currentSong || playStartTime === 0 || !audio) return;
+        const listening = listeningSince !== null;
+        stopListening();
+        const listenedSeconds = Math.floor(listenedMs / 1000);
+        listenedMs = 0;
+        if (listening) startListening();
 
-        const listenedSeconds = Math.floor(audio.currentTime);
-        const totalDuration = duration || currentSong.duration || 1;
-        const completionRate = Math.min(listenedSeconds / totalDuration, 1);
-
-        if (listenedSeconds >= 10) {
-            api.recordPlay(currentSong.id, listenedSeconds, completionRate, 'web')
-                .catch(err => console.error('Failed to record play:', err));
-        }
-
-        playStartTime = 0;
+        if (!currentSong || listenedSeconds < MIN_LISTEN_SECONDS) return;
+        const totalDuration = duration || currentSong.duration || 0;
+        const completionRate = totalDuration > 0 ? Math.min(listenedSeconds / totalDuration, 1) : 0;
+        api.recordPlay(currentSong.id, listenedSeconds, completionRate, 'web')
+            .then(() => {
+                statsCache.invalidate();
+                homeCache.invalidate();
+            })
+            .catch(err => console.error('Failed to record play:', err));
     }
 
     function destroyHls() {
@@ -202,16 +159,9 @@ function createPlayerStore() {
 
             window.addEventListener('beforeunload', () => {
                 recordHistory();
-                saveStateLocal();
-                const state = getStateData();
-                const data = JSON.stringify({
-                    current_song_id: state.currentSongId,
-                    queue: state.queue,
-                    queue_index: state.queueIndex,
-                    progress: state.progress,
-                });
+                const data = JSON.stringify(getStateData());
                 const token = getAccessToken();
-                const url = token ? `/api/player/state?token=${token}` : '/api/player/state';
+                const url = `${getApiUrl()}/player/state${token ? `?token=${token}` : ''}`;
                 navigator.sendBeacon(url, new Blob([data], { type: 'application/json' }));
             });
         }
@@ -231,26 +181,29 @@ function createPlayerStore() {
             if (audio!.duration && isFinite(audio!.duration)) {
                 duration = audio!.duration;
             }
+            updatePositionState();
         });
 
         audio.addEventListener('waiting', () => {
             isBuffering = true;
+            stopListening();
         });
 
         audio.addEventListener('canplay', () => {
             isBuffering = false;
         });
 
-        audio.addEventListener('error', (e) => {
+        audio.addEventListener('error', () => {
             console.error('Audio error:', audio?.error);
             isBuffering = false;
+            stopListening();
+            if (!hls) recoverOrSkip();
         });
 
         audio.addEventListener('ended', () => {
             recordHistory();
             if (settings.repeat === 'one') {
                 audio!.currentTime = 0;
-                playStartTime = Date.now();
                 audio!.play();
             } else {
                 next();
@@ -260,14 +213,23 @@ function createPlayerStore() {
         audio.addEventListener('play', () => {
             isPlaying = true;
             isBuffering = false;
-            if (playStartTime === 0) {
-                playStartTime = Date.now();
-            }
+            updatePositionState();
+        });
+
+        audio.addEventListener('playing', () => {
+            startListening();
+            recoveringKey = null;
         });
 
         audio.addEventListener('pause', () => {
             isPlaying = false;
+            stopListening();
+            updatePositionState();
             saveStateDebounced();
+        });
+
+        audio.addEventListener('seeked', () => {
+            updatePositionState();
         });
 
         setupMediaSession();
@@ -289,12 +251,6 @@ function createPlayerStore() {
                 fragLoadingMaxRetry: 5,
                 manifestLoadingMaxRetry: 5,
                 levelLoadingMaxRetry: 5,
-                xhrSetup: (xhr) => {
-                    const token = getAccessToken();
-                    if (token) {
-                        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-                    }
-                },
             });
 
             hls.loadSource(manifestUrl);
@@ -306,26 +262,9 @@ function createPlayerStore() {
                 }
             });
 
-            hls.on(HlsLib.Events.ERROR, (event, data) => {
+            hls.on(HlsLib.Events.ERROR, (_, data) => {
                 console.error('HLS error:', data);
-
-                if (data.fatal) {
-                    switch (data.type) {
-                        case HlsLib.ErrorTypes.NETWORK_ERROR:
-                            console.error('Fatal network error, trying to recover');
-                            hls?.startLoad();
-                            break;
-                        case HlsLib.ErrorTypes.MEDIA_ERROR:
-                            console.error('Fatal media error, trying to recover');
-                            hls?.recoverMediaError();
-                            break;
-                        default:
-                            console.error('Unrecoverable error, skipping to next track');
-                            destroyHls();
-                            next();
-                            break;
-                    }
-                }
+                if (data.fatal) recoverOrSkip();
             });
 
             hls.on(HlsLib.Events.FRAG_BUFFERED, () => {
@@ -343,6 +282,30 @@ function createPlayerStore() {
         } else {
             console.error('HLS is not supported in this browser');
         }
+    }
+
+    // A load that fails after the song's media token expired is retried with a
+    // fresh token from the same position. Any other failure skips the track.
+    function recoverOrSkip() {
+        if (!current) return;
+        if (recoveringKey === current.key || mediaTokenExpiresAt > Date.now()) {
+            recoveringKey = null;
+            destroyHls();
+            next();
+            return;
+        }
+        recoveringKey = current.key;
+        loadSong(current.song, audio?.currentTime ?? 0);
+    }
+
+    function updatePositionState() {
+        if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !audio) return;
+        if (!duration || !isFinite(duration)) return;
+        navigator.mediaSession.setPositionState({
+            duration,
+            playbackRate: audio.playbackRate,
+            position: Math.min(audio.currentTime, duration),
+        });
     }
 
     function setupMediaSession() {
@@ -397,70 +360,71 @@ function createPlayerStore() {
         });
     }
 
-    function loadSong(song: Song, startPosition?: number) {
+    async function loadSong(song: Song, startPosition = 0, autoplay = true) {
         initAudio();
         if (!audio) return;
 
+        const generation = ++loadGeneration;
         duration = song.duration || 0;
-        progress = startPosition || 0;
+        progress = startPosition;
         isBuffering = true;
+        updateMediaSessionMetadata(song);
+
+        let media;
+        try {
+            media = await api.getMediaToken(song.id);
+        } catch (err) {
+            console.error('Failed to authorize stream:', err);
+            isBuffering = false;
+            return;
+        }
+        if (generation !== loadGeneration) return;
+        mediaTokenExpiresAt = Date.parse(media.expires_at);
 
         const { format, bitrate } = settings.getStreamParams();
-        
-        // For original quality (no format), use direct stream URL instead of HLS
         if (!format) {
             destroyHls();
-            const directUrl = api.getOriginalStreamUrl(song.id);
-            audio.src = directUrl;
-            if (startPosition && startPosition > 0) {
+            audio.src = api.getOriginalStreamUrl(song.id, media.token);
+            if (startPosition > 0) {
                 audio.addEventListener('loadedmetadata', () => {
                     audio!.currentTime = startPosition;
                 }, { once: true });
             }
         } else {
-            const manifestUrl = api.getStreamUrl(song.id, format, bitrate);
-            initHls(manifestUrl, startPosition);
+            await initHls(api.getStreamUrl(song.id, media.token, format, bitrate), startPosition);
         }
-        
-        updateMediaSessionMetadata(song);
+        if (autoplay && generation === loadGeneration) audio.play().catch(console.error);
     }
 
-    function shuffleQueue(songs: Song[], currentIndex: number): { shuffled: Song[], newIndex: number } {
-        const current = songs[currentIndex];
-        const remaining = songs.filter((_, i) => i !== currentIndex);
-        for (let i = remaining.length - 1; i > 0; i--) {
+    // shuffled puts the entry at `first` in front of the rest in random order.
+    function shuffled(entries: QueueEntry[], first: number): QueueEntry[] {
+        const rest = entries.filter((_, i) => i !== first);
+        for (let i = rest.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
-            [remaining[i], remaining[j]] = [remaining[j], remaining[i]];
+            [rest[i], rest[j]] = [rest[j], rest[i]];
         }
-        return { shuffled: [current, ...remaining], newIndex: 0 };
+        return [entries[first], ...rest];
     }
 
-    function play(song?: Song, songs?: Song[], index?: number) {
+    // start replaces the queue and plays from `index`. The original order is
+    // kept for turning shuffle off later.
+    function start(entries: QueueEntry[], index: number, shuffle: boolean) {
+        recordHistory();
+        originalQueue = entries;
+        queue = shuffle ? shuffled(entries, index) : entries;
+        queueIndex = shuffle ? 0 : index;
+        loadSong(queue[queueIndex].song);
+        saveStateDebounced();
+    }
+
+    function play(song?: Song, songs?: Song[]) {
         initAudio();
         if (!audio) return;
-
         if (song) {
-            recordHistory();
-
-            currentSong = song;
-            playStartTime = 0;
-            if (songs) {
-                originalQueue = [...songs];
-                const startIndex = index ?? songs.findIndex((s) => s.id === song.id);
-                
-                if (settings.shuffle) {
-                    const result = shuffleQueue(songs, startIndex);
-                    queue = result.shuffled;
-                    queueIndex = result.newIndex;
-                } else {
-                    queue = songs;
-                    queueIndex = startIndex;
-                }
-            }
-            loadSong(song);
-            saveStateDebounced();
+            const list = songs ?? [song];
+            playQueue(list, list.findIndex((s) => s.id === song.id));
+            return;
         }
-
         audio.play().catch(console.error);
     }
 
@@ -488,10 +452,8 @@ function createPlayerStore() {
         }
 
         queueIndex = nextIndex;
-        currentSong = queue[nextIndex];
-        loadSong(currentSong);
+        loadSong(queue[nextIndex].song);
         saveStateDebounced();
-        audio?.play().catch(console.error);
     }
 
     function prev() {
@@ -501,7 +463,6 @@ function createPlayerStore() {
 
         if (audio && audio.currentTime > 3) {
             audio.currentTime = 0;
-            playStartTime = Date.now();
             return;
         }
 
@@ -512,11 +473,8 @@ function createPlayerStore() {
         }
 
         queueIndex = prevIndex;
-        currentSong = queue[prevIndex];
-        playStartTime = 0;
-        loadSong(currentSong);
+        loadSong(queue[prevIndex].song);
         saveStateDebounced();
-        audio?.play().catch(console.error);
     }
 
     function seek(time: number) {
@@ -525,25 +483,28 @@ function createPlayerStore() {
 
     function setVolume(v: number) {
         volume = v;
+        if (v > 0) unmutedVolume = v;
         if (audio) audio.volume = v;
         saveVolumeLocal();
+    }
+
+    function toggleMute() {
+        setVolume(volume > 0 ? 0 : unmutedVolume);
     }
 
     async function setShuffle(value: boolean) {
         if (settings.shuffle === value) return;
         await settings.setShuffle(value);
-        if (queue.length === 0 || !currentSong) return;
+        const playing = current;
+        if (!playing) return;
 
         if (settings.shuffle) {
-            originalQueue = [...queue];
-            const result = shuffleQueue(queue, queueIndex);
-            queue = result.shuffled;
-            queueIndex = result.newIndex;
+            originalQueue = queue;
+            queue = shuffled(queue, queueIndex);
+            queueIndex = 0;
         } else {
-            const current = currentSong;
-            queue = [...originalQueue];
-            queueIndex = queue.findIndex(s => s.id === current.id);
-            if (queueIndex < 0) queueIndex = 0;
+            queue = originalQueue;
+            queueIndex = queue.findIndex((e) => e.key === playing.key);
         }
         saveStateDebounced();
     }
@@ -560,26 +521,37 @@ function createPlayerStore() {
         await settings.setRepeat(mode);
     }
 
-    function addToQueue(song: Song) {
-        queue = [...queue, song];
-        saveStateDebounced();
-    }
-
-    function playNext(song: Song) {
-        if (queue.length === 0) {
-            queue = [song];
+    // originalQueue mirrors every queue edit so that turning shuffle off
+    // restores the edited order instead of the one the session started with.
+    function enqueue(songs: Song[], position: 'next' | 'end' = 'end') {
+        const added = songs.map(entry);
+        const playing = current;
+        if (!playing) {
+            cue(added);
+            return;
+        }
+        if (position === 'end') {
+            queue = [...queue, ...added];
+            originalQueue = [...originalQueue, ...added];
         } else {
-            const before = queue.slice(0, queueIndex + 1);
-            const after = queue.slice(queueIndex + 1);
-            queue = [...before, song, ...after];
+            queue = queue.toSpliced(queueIndex + 1, 0, ...added);
+            const at = originalQueue.findIndex((e) => e.key === playing.key);
+            originalQueue = originalQueue.toSpliced(at + 1, 0, ...added);
         }
         saveStateDebounced();
     }
 
+    function addToQueue(song: Song) {
+        enqueue([song], 'end');
+    }
+
+    function playNext(song: Song) {
+        enqueue([song], 'next');
+    }
+
+    // clearQueue drops everything but the song playing.
     function clearQueue() {
-        queue = [];
-        queueIndex = 0;
-        saveStateDebounced();
+        setUpcoming([]);
     }
 
     // stop ends the session: nothing playing, nothing queued. Unlike reset it
@@ -593,7 +565,6 @@ function createPlayerStore() {
             audio.removeAttribute('src');
             audio.load();
         }
-        currentSong = null;
         queue = [];
         originalQueue = [];
         queueIndex = 0;
@@ -601,64 +572,27 @@ function createPlayerStore() {
         isBuffering = false;
         progress = 0;
         duration = 0;
-        playStartTime = 0;
-        saveStateImmediate();
+        syncStateToServer();
     }
 
     function playQueue(songs: Song[], startIndex = 0) {
-        recordHistory();
-        originalQueue = [...songs];
-        
-        if (settings.shuffle) {
-            const result = shuffleQueue(songs, startIndex);
-            queue = result.shuffled;
-            queueIndex = result.newIndex;
-            currentSong = queue[queueIndex];
-        } else {
-            queue = songs;
-            queueIndex = startIndex;
-            currentSong = songs[startIndex];
-        }
-        
-        playStartTime = 0;
-        loadSong(currentSong);
-        saveStateDebounced();
-        audio?.play().catch(console.error);
+        start(songs.map(entry), startIndex, settings.shuffle);
     }
 
     function playShuffled(songs: Song[]) {
-        recordHistory();
-        originalQueue = [...songs];
-        const startIndex = Math.floor(Math.random() * songs.length);
-        const result = shuffleQueue(songs, startIndex);
-        queue = result.shuffled;
-        queueIndex = result.newIndex;
-        currentSong = queue[queueIndex];
         settings.setShuffle(true);
-        playStartTime = 0;
-        loadSong(currentSong);
-        saveStateDebounced();
-        audio?.play().catch(console.error);
+        start(songs.map(entry), Math.floor(Math.random() * songs.length), true);
     }
 
     async function startRadio(song: Song) {
-        recordHistory();
-        currentSong = song;
-        queue = [song];
-        originalQueue = [song];
-        queueIndex = 0;
-        playStartTime = 0;
+        const seed = entry(song);
+        start([seed], 0, false);
         radioLoading = true;
-        loadSong(song);
-        saveStateDebounced();
-        audio?.play().catch(console.error);
-
         try {
             const { songs: radioSongs } = await api.getRadio(song.id, 20);
-            if (radioSongs && radioSongs.length > 0) {
-                const newSongs = radioSongs.filter(s => s.id !== song.id);
-                queue = [song, ...newSongs];
-                originalQueue = [...queue];
+            if (radioSongs.length > 0 && current === seed) {
+                queue = [seed, ...radioSongs.filter((s) => s.id !== song.id).map(entry)];
+                originalQueue = queue;
                 saveStateDebounced();
             }
         } catch (err) {
@@ -668,48 +602,46 @@ function createPlayerStore() {
         }
     }
 
-    function removeFromQueue(index: number) {
-        if (index < 0 || index >= queue.length || index === queueIndex) return;
-        queue = queue.filter((_, i) => i !== index);
+    function jumpTo(key: number) {
+        const index = queue.findIndex((e) => e.key === key);
+        if (index < 0) return;
+        recordHistory();
+        queueIndex = index;
+        loadSong(queue[index].song);
+        saveStateDebounced();
+    }
+
+    function removeFromQueue(key: number) {
+        const index = queue.findIndex((e) => e.key === key);
+        if (index < 0 || index === queueIndex) return;
+        queue = queue.toSpliced(index, 1);
+        originalQueue = originalQueue.filter((e) => e.key !== key);
         if (index < queueIndex) queueIndex--;
         saveStateDebounced();
     }
 
-    // setUpcoming replaces everything after the current song. Removing,
-    // reordering and clearing the queue all come through here, so the caller
-    // sends the queue it wants rather than an edit to apply.
+    // setUpcoming replaces everything after the current song with `songs`,
+    // in that order, and makes it the order shuffle returns to.
     function setUpcoming(songs: Song[]) {
-        const upcoming = currentSong ? songs.filter((s) => s.id !== currentSong!.id) : songs;
-        queue = currentSong ? [currentSong, ...upcoming] : upcoming;
+        if (!current) {
+            cue(songs.map(entry));
+            return;
+        }
+        const playing = current;
+        queue = [playing, ...songs.filter((s) => s.id !== playing.song.id).map(entry)];
         queueIndex = 0;
-        originalQueue = [...queue];
+        originalQueue = queue;
         saveStateDebounced();
     }
 
-    function reorderQueue(orderedIds: number[]) {
-        const byId = new Map(queue.map((s) => [s.id, s] as const));
-        const reordered: Song[] = [];
-        for (const id of orderedIds) {
-            const s = byId.get(id);
-            if (s) reordered.push(s);
-        }
-        for (const s of queue) {
-            if (!orderedIds.includes(s.id)) reordered.push(s);
-        }
-        queue = reordered;
-        if (currentSong) {
-            const idx = queue.findIndex((s) => s.id === currentSong!.id);
-            if (idx >= 0) queueIndex = idx;
-        }
+    // cue fills an empty player, ready to play from the first entry.
+    function cue(entries: QueueEntry[]) {
+        if (entries.length === 0) return;
+        queue = entries;
+        originalQueue = entries;
+        queueIndex = 0;
+        loadSong(entries[0].song, 0, false);
         saveStateDebounced();
-    }
-
-    function enqueue(songs: Song[], position: 'next' | 'end' = 'end') {
-        if (position === 'next') {
-            for (let i = songs.length - 1; i >= 0; i--) playNext(songs[i]);
-        } else {
-            for (const s of songs) addToQueue(s);
-        }
     }
 
     function reset() {
@@ -718,7 +650,6 @@ function createPlayerStore() {
             audio.pause();
             audio.src = '';
         }
-        currentSong = null;
         queue = [];
         originalQueue = [];
         queueIndex = 0;
@@ -726,14 +657,13 @@ function createPlayerStore() {
         isBuffering = false;
         progress = 0;
         duration = 0;
-        playStartTime = 0;
+        listenedMs = 0;
+        listeningSince = null;
+        recoveringKey = null;
         initialized = false;
         if (periodicSaveInterval) {
             clearInterval(periodicSaveInterval);
             periodicSaveInterval = null;
-        }
-        if (typeof localStorage !== 'undefined') {
-            localStorage.removeItem(STATE_KEY);
         }
     }
 
@@ -743,6 +673,7 @@ function createPlayerStore() {
         get currentSong() { return currentSong; },
         get queue() { return queue; },
         get queueIndex() { return queueIndex; },
+        get upcoming() { return queue.slice(queueIndex + 1); },
         get isPlaying() { return isPlaying; },
         get isBuffering() { return isBuffering; },
         get volume() { return volume; },
@@ -760,6 +691,7 @@ function createPlayerStore() {
         prev,
         seek,
         setVolume,
+        toggleMute,
         toggleShuffle,
         toggleRepeat,
         setShuffle,
@@ -768,10 +700,10 @@ function createPlayerStore() {
         playNext,
         clearQueue,
         removeFromQueue,
-        reorderQueue,
         setUpcoming,
         enqueue,
         playQueue,
+        jumpTo,
         playShuffled,
         startRadio,
         loadState,

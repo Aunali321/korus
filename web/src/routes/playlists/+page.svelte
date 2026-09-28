@@ -1,25 +1,37 @@
 <script lang="ts">
+    import { countLabel } from "$lib/types";
+    import type { Playlist } from "$lib/types";
     import Plus from "@lucide/svelte/icons/plus";
+    import ListMusic from "@lucide/svelte/icons/list-music";
     import { api } from "$lib/api";
+    import { auth } from "$lib/stores/auth.svelte";
+    import { playlists } from "$lib/stores/playlists.svelte";
     import Card from "$lib/components/Card.svelte";
+    import CardGrid from "$lib/components/CardGrid.svelte";
+    import PagedView from "$lib/components/PagedView.svelte";
     import CreatePlaylistForm from "$lib/components/CreatePlaylistForm.svelte";
-    import type { PageData } from "./$types";
-
-    let { data }: { data: PageData } = $props();
 
     let showCreate = $state(false);
 
-    const playlists = $derived(data.playlists);
+    const all = $derived(playlists.all);
+
+    function subtitle(playlist: Playlist): string {
+        const count = countLabel(playlist.song_count, "song");
+        return auth.owns(playlist.owner.id) ? count : `By ${playlist.owner.username} • ${count}`;
+    }
 </script>
 
-<div class="p-6 space-y-6">
+<div class="flex-1 min-h-0 flex flex-col gap-4 md:gap-6 p-4 md:p-6">
     <div class="flex items-center justify-between">
-        <h2 class="text-3xl font-bold">Playlists</h2>
+        <h2 class="text-2xl md:text-3xl font-bold">Playlists</h2>
         <button
             onclick={() => (showCreate = !showCreate)}
-            class="p-2 hover:bg-zinc-800 rounded-full"
+            aria-label="New playlist"
+            aria-expanded={showCreate}
+            title="New playlist"
+            class="p-2 hover:bg-zinc-800 rounded-full text-zinc-400 hover:text-zinc-100"
         >
-            <Plus size={24} class="text-zinc-400 hover:text-zinc-100" />
+            <Plus size={24} />
         </button>
     </div>
 
@@ -27,21 +39,21 @@
         <CreatePlaylistForm oncreated={() => (showCreate = false)} />
     {/if}
 
-    {#if playlists.length > 0}
-        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-            {#each playlists as playlist (playlist.id)}
+    <PagedView pager={all} noun="playlists">
+        <CardGrid items={all.items} getKey={(playlist) => playlist.id} onend={all.more}>
+            {#snippet children(playlist)}
                 <Card
                     title={playlist.name}
-                    subtitle="{playlist.song_count || 0} songs"
-                    image={playlist.cover_path ? api.getPlaylistCoverUrl(playlist.id) : (playlist.first_song_id ? api.getArtworkUrl(playlist.first_song_id) : undefined)}
+                    subtitle={subtitle(playlist)}
+                    image={api.getPlaylistArtworkUrl(playlist)}
+                    icon={ListMusic}
                     href="/playlists/{playlist.id}"
                 />
-            {/each}
-        </div>
-    {:else}
-        <div class="text-center py-12 text-zinc-500">
+            {/snippet}
+        </CardGrid>
+        {#snippet empty()}
             <p>No playlists yet</p>
             <p class="text-sm mt-1">Create one to get started</p>
-        </div>
-    {/if}
+        {/snippet}
+    </PagedView>
 </div>

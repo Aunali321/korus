@@ -95,19 +95,23 @@ func New(deps Deps) *echo.Echo {
 	authGroup.GET("/me", h.Me, middleware.Auth(deps.Auth))
 	authGroup.POST("/onboarded", h.CompleteOnboarding, middleware.Auth(deps.Auth))
 
-	api.GET("/library", h.Library, middleware.Auth(deps.Auth))
+	api.GET("/library/songs", h.BrowseSongs, middleware.Auth(deps.Auth))
+	api.GET("/library/albums", h.BrowseAlbums, middleware.Auth(deps.Auth))
+	api.GET("/library/artists", h.BrowseArtists, middleware.Auth(deps.Auth))
 	api.GET("/artists/:id", h.Artist, middleware.Auth(deps.Auth))
+	api.GET("/artists/:id/radio-seed", h.ArtistRadioSeed, middleware.Auth(deps.Auth))
 	api.GET("/albums/:id", h.Album, middleware.Auth(deps.Auth))
 	api.GET("/songs/:id", h.Song, middleware.Auth(deps.Auth))
 	api.GET("/search", h.Search, middleware.Auth(deps.Auth))
 
 	// HLS streaming endpoints
-	api.GET("/stream/:id", hlsHandler.Stream, middleware.Auth(deps.Auth))
-	api.GET("/stream/:id/manifest.m3u8", hlsHandler.Manifest, middleware.Auth(deps.Auth))
-	api.GET("/stream/:id/init.mp4", hlsHandler.InitSegment, middleware.Auth(deps.Auth))
-	api.GET("/stream/:id/:segment", hlsHandler.Segment, middleware.Auth(deps.Auth))
+	api.GET("/stream/:id/token", h.MediaToken, middleware.Auth(deps.Auth))
+	api.GET("/stream/:id", hlsHandler.Stream, middleware.MediaAuth(deps.Auth))
+	api.GET("/stream/:id/manifest.m3u8", hlsHandler.Manifest, middleware.MediaAuth(deps.Auth))
+	api.GET("/stream/:id/init.mp4", hlsHandler.InitSegment, middleware.MediaAuth(deps.Auth))
+	api.GET("/stream/:id/:segment", hlsHandler.Segment, middleware.MediaAuth(deps.Auth))
 	api.GET("/streaming/options", hlsHandler.StreamingOptions, middleware.Auth(deps.Auth))
-	api.GET("/download/:id", hlsHandler.Download, middleware.Auth(deps.Auth))
+	api.GET("/download/:id", hlsHandler.Download, middleware.MediaAuth(deps.Auth))
 
 	api.GET("/artwork/:id", hlsHandler.Artwork)
 	api.GET("/artist-image/:id", hlsHandler.ArtistImage)
@@ -118,14 +122,14 @@ func New(deps Deps) *echo.Echo {
 	api.GET("/playlists/:id", h.GetPlaylist, middleware.Auth(deps.Auth))
 	api.PUT("/playlists/:id", h.UpdatePlaylist, middleware.Auth(deps.Auth))
 	api.DELETE("/playlists/:id", h.DeletePlaylist, middleware.Auth(deps.Auth))
-	api.POST("/playlists/:id/songs", h.AddPlaylistSong, middleware.Auth(deps.Auth))
-	api.DELETE("/playlists/:id/songs/:song_id", h.DeletePlaylistSong, middleware.Auth(deps.Auth))
+	api.POST("/playlists/:id/songs", h.AddPlaylistSongs, middleware.Auth(deps.Auth))
+	api.DELETE("/playlists/:id/songs", h.RemovePlaylistSongs, middleware.Auth(deps.Auth))
 	api.PUT("/playlists/:id/reorder", h.ReorderPlaylistSongs, middleware.Auth(deps.Auth))
 	api.POST("/playlists/:id/cover", h.UploadPlaylistCover, middleware.Auth(deps.Auth))
 	api.GET("/playlists/:id/cover", h.GetPlaylistCover)
 
-	api.POST("/favorites/songs/:id", h.FavSong, middleware.Auth(deps.Auth))
-	api.DELETE("/favorites/songs/:id", h.UnfavSong, middleware.Auth(deps.Auth))
+	api.POST("/favorites/songs", h.FavSongs, middleware.Auth(deps.Auth))
+	api.DELETE("/favorites/songs", h.UnfavSongs, middleware.Auth(deps.Auth))
 	api.POST("/favorites/albums/:id", h.FavAlbum, middleware.Auth(deps.Auth))
 	api.DELETE("/favorites/albums/:id", h.UnfavAlbum, middleware.Auth(deps.Auth))
 	api.POST("/follows/artists/:id", h.FollowArtist, middleware.Auth(deps.Auth))
@@ -197,11 +201,4 @@ func spaMiddleware(distPath string) echo.MiddlewareFunc {
 			return c.File(distPath + "/index.html")
 		}
 	}
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

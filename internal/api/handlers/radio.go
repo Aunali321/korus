@@ -56,3 +56,27 @@ func (h *Handler) songsByIDs(ctx context.Context, ids []int64) []models.Song {
 	}
 	return songs
 }
+
+// ArtistRadioSeed godoc
+// @Summary Get the song an artist's radio starts from
+// @Description The user's most played track by the artist, or the artist's earliest added track. Clients play it and build the radio from it with /radio/{id}.
+// @Tags Radio
+// @Produce json
+// @Param id path int true "Artist ID"
+// @Success 200 {object} models.Song
+// @Failure 404 {object} map[string]string
+// @Router /artists/{id}/radio-seed [get]
+// @Security BearerAuth
+func (h *Handler) ArtistRadioSeed(c echo.Context) error {
+	user, _ := currentUser(c)
+	ctx := c.Request().Context()
+	seedID, err := h.library.ArtistSeed(ctx, user.ID, pathID(c, "id"))
+	if err != nil {
+		return serviceError(err, "artist not found", "RADIO_FAILED")
+	}
+	seed, err := h.library.Song(ctx, seedID)
+	if err != nil {
+		return serviceError(err, "artist not found", "RADIO_FAILED")
+	}
+	return c.JSON(http.StatusOK, seed)
+}

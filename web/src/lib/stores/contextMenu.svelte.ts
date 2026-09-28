@@ -16,18 +16,7 @@ function createContextMenuStore() {
     });
 
     function open(song: Song, x: number, y: number, playlistId?: number) {
-        const menuWidth = 200;
-        const menuHeight = 200;
-
-        state = {
-            isOpen: true,
-            position: {
-                x: Math.min(x, window.innerWidth - menuWidth - 8),
-                y: Math.min(y, window.innerHeight - menuHeight - 8),
-            },
-            song,
-            playlistId,
-        };
+        state = { isOpen: true, position: { x, y }, song, playlistId };
     }
 
     function close() {

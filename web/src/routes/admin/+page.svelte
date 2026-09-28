@@ -15,6 +15,7 @@
     let systemInfo = $state<SystemInfo | null>(null);
     let loading = $state(true);
     let loaded = $state(false);
+    let loadFailed = $state(false);
     let cleanupDays = $state(30);
     let cleaning = $state(false);
     let radioEnabled = $state(false);
@@ -22,7 +23,7 @@
     let restoring = $state(false);
     let showRestoreConfirm = $state(false);
     let restoreFile = $state<File | null>(null);
-    let fileInput: HTMLInputElement;
+    let fileInput = $state<HTMLInputElement | null>(null);
 
     $effect(() => {
         if (auth.isAuthenticated && !loaded) {
@@ -32,14 +33,14 @@
 
     async function loadAdmin() {
         loaded = true;
+        loading = true;
+        loadFailed = false;
         try {
-            systemInfo = await api.getSystemInfo().catch(() => null);
-            const settings = await api.getAppSettings().catch(() => null);
-            if (settings) {
-                radioEnabled = settings.radio_enabled;
-            }
-        } catch (e) {
-            console.error("Failed to load admin:", e);
+            const [info, app] = await Promise.all([api.getSystemInfo(), api.getAppSettings()]);
+            systemInfo = info;
+            radioEnabled = app.radio_enabled;
+        } catch {
+            loadFailed = true;
         } finally {
             loading = false;
         }
@@ -135,7 +136,14 @@
             <div class="text-zinc-500">Loading...</div>
         </div>
     {:else}
-        {#if systemInfo}
+        {#if loadFailed}
+            <div role="alert" class="flex flex-wrap items-center justify-between gap-3 bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-sm text-red-300">
+                Couldn't load the server status and settings.
+                <button onclick={loadAdmin} class="px-4 py-1.5 rounded-full text-zinc-100 bg-zinc-800 hover:bg-zinc-700">
+                    Try again
+                </button>
+            </div>
+        {:else if systemInfo}
             <section>
                 <h3 class="text-xl font-bold mb-4 flex items-center gap-2">
                     <Server size={20} class="text-blue-400" />
@@ -196,7 +204,7 @@
                     </div>
                     <button
                         onclick={toggleRadio}
-                        disabled={savingRadio}
+                        disabled={savingRadio || loadFailed}
                         aria-label="Toggle radio"
                         class="relative w-12 h-6 rounded-full transition-colors shrink-0 {radioEnabled ? 'bg-emerald-500' : 'bg-zinc-700'}"
                     >

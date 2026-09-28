@@ -1,55 +1,45 @@
 <script lang="ts">
-    import { VList } from "virtua/svelte";
+    import Disc3 from "@lucide/svelte/icons/disc-3";
     import { api } from "$lib/api";
-    import { library } from "$lib/stores/library.svelte";
+    import { browse } from "$lib/stores/browse.svelte";
     import Card from "$lib/components/Card.svelte";
-    import { getAlbumArtistName } from "$lib/types";
+    import CardGrid from "$lib/components/CardGrid.svelte";
+    import PagedView from "$lib/components/PagedView.svelte";
+    import BrowseToolbar from "$lib/components/BrowseToolbar.svelte";
+    import { countLabel, getAlbumSubtitle } from "$lib/types";
+    import type { PageData } from "./$types";
 
-    let innerWidth = $state(0);
+    let { data }: { data: PageData } = $props();
 
-    // Match Tailwind breakpoints: grid-cols-2 md:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6
-    const columnCount = $derived(
-        innerWidth >= 1280 ? 6 :
-        innerWidth >= 1024 ? 5 :
-        innerWidth >= 768 ? 3 : 2
-    );
-
-    const rows = $derived.by(() => {
-        const result = [];
-        for (let i = 0; i < library.albums.length; i += columnCount) {
-            result.push(library.albums.slice(i, i + columnCount));
-        }
-        return result;
-    });
+    const albums = $derived(data.albums);
 </script>
 
-<svelte:window bind:innerWidth />
+<div class="flex-1 min-h-0 flex flex-col gap-4 p-4 md:p-6">
+    <div>
+        <h2 class="text-2xl md:text-3xl font-bold mb-1">Albums</h2>
+        <p class="text-zinc-400 text-sm md:text-base min-h-[1.5em]">
+            {#if albums.total !== null}
+                {countLabel(albums.total, "album")}{data.query.q ? " matching" : ""}
+            {/if}
+        </p>
+    </div>
 
-<div class="p-6 space-y-6">
-    <h2 class="text-3xl font-bold">Albums</h2>
+    <BrowseToolbar browser={browse.albums} query={data.query} noun="albums" />
 
-    {#if library.albums.length > 0}
-        {#if innerWidth > 0}
-            <VList data={rows} style="height: calc(100vh - 220px);" getKey={(_, i) => i}>
-                {#snippet children(row, _rowIndex)}
-                    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 gap-4 pb-4">
-                        {#each row as album (album.id)}
-                            <Card
-                                title={album.title}
-                                subtitle="{getAlbumArtistName(album)} • {album.year || ''}"
-                                image={album.cover_path
-                                    ? api.getArtworkUrl(album.id, "album")
-                                    : undefined}
-                                href="/albums/{album.id}"
-                            />
-                        {/each}
-                    </div>
-                {/snippet}
-            </VList>
-        {/if}
-    {:else}
-        <div class="text-center py-12 text-zinc-500">
-            <p>No albums found</p>
-        </div>
-    {/if}
+    <PagedView pager={albums} noun="albums">
+        <CardGrid items={albums.items} getKey={(album) => album.id} onend={albums.more}>
+            {#snippet children(album)}
+                <Card
+                    title={album.title}
+                    subtitle={getAlbumSubtitle(album)}
+                    image={album.cover_path ? api.getArtworkUrl(album.id, "album") : undefined}
+                    icon={Disc3}
+                    href="/albums/{album.id}"
+                />
+            {/snippet}
+        </CardGrid>
+        {#snippet empty()}
+            <p>{data.query.q ? `No albums match "${data.query.q}"` : "No albums in library"}</p>
+        {/snippet}
+    </PagedView>
 </div>

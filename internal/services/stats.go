@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/Aunali321/korus/internal/models"
@@ -26,12 +28,15 @@ func NewStatsService(database *sql.DB, library *LibraryService) *StatsService {
 // the string comparison silently drops rows.
 const sqliteTime = "2006-01-02 15:04:05"
 
-// Period is a half-open listening window [Start, End).
+// Period is a half-open listening window [Start, End). Location is the
+// listener's zone, which decides where a day starts and which hour a play
+// falls in.
 type Period struct {
-	Name  string
-	Label string
-	Start time.Time
-	End   time.Time
+	Name     string
+	Label    string
+	Start    time.Time
+	End      time.Time
+	Location *time.Location
 }
 
 func (p Period) bounds() (string, string) {
@@ -58,25 +63,25 @@ func nowBound(t time.Time) time.Time {
 
 // ResolvePeriod maps the API's period names onto concrete windows, defaulting
 // to the last 30 days.
-func ResolvePeriod(name string) Period {
-	now := time.Now()
+func ResolvePeriod(name string, loc *time.Location) Period {
+	now := time.Now().In(loc)
 	end := nowBound(now)
 	switch name {
 	case "hour":
-		return Period{Name: name, Label: "the last hour", Start: now.Add(-time.Hour), End: end}
+		return Period{Name: name, Label: "the last hour", Start: now.Add(-time.Hour), End: end, Location: loc}
 	case "today":
-		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-		return Period{Name: name, Label: "today", Start: start, End: start.AddDate(0, 0, 1)}
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		return Period{Name: name, Label: "today", Start: start, End: start.AddDate(0, 0, 1), Location: loc}
 	case "week":
-		return Period{Name: name, Label: "the last week", Start: now.AddDate(0, 0, -7), End: end}
+		return Period{Name: name, Label: "the last week", Start: now.AddDate(0, 0, -7), End: end, Location: loc}
 	case "month":
-		return Period{Name: name, Label: "the last month", Start: now.AddDate(0, -1, 0), End: end}
+		return Period{Name: name, Label: "the last month", Start: now.AddDate(0, -1, 0), End: end, Location: loc}
 	case "year":
-		return Period{Name: name, Label: "the last year", Start: now.AddDate(-1, 0, 0), End: end}
+		return Period{Name: name, Label: "the last year", Start: now.AddDate(-1, 0, 0), End: end, Location: loc}
 	case "all_time":
-		return Period{Name: name, Label: "all time", Start: time.Time{}, End: end}
+		return Period{Name: name, Label: "all time", Start: time.Time{}, End: end, Location: loc}
 	default:
-		return Period{Name: "30d", Label: "the last 30 days", Start: now.AddDate(0, 0, -30), End: end}
+		return Period{Name: "30d", Label: "the last 30 days", Start: now.AddDate(0, 0, -30), End: end, Location: loc}
 	}
 }
 
@@ -90,7 +95,7 @@ func CalendarPeriod(periodType, key string) (Period, error) {
 			return Period{}, fmt.Errorf("%w: bad year %q", ErrInvalid, key)
 		}
 		start := time.Date(y, time.January, 1, 0, 0, 0, 0, loc)
-		return Period{Name: "year", Label: fmt.Sprintf("%d", y), Start: start, End: start.AddDate(1, 0, 0)}, nil
+		return Period{Name: "year", Label: fmt.Sprintf("%d", y), Start: start, End: start.AddDate(1, 0, 0), Location: loc}, nil
 	case "month":
 		var y, m int
 		if _, err := fmt.Sscanf(key, "%d-%d", &y, &m); err != nil || m < 1 || m > 12 || y < 1970 {
@@ -98,10 +103,11 @@ func CalendarPeriod(periodType, key string) (Period, error) {
 		}
 		start := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, loc)
 		return Period{
-			Name:  "month",
-			Label: fmt.Sprintf("%s %d", monthNames[m-1], y),
-			Start: start,
-			End:   start.AddDate(0, 1, 0),
+			Name:     "month",
+			Label:    fmt.Sprintf("%s %d", monthNames[m-1], y),
+			Start:    start,
+			End:      start.AddDate(0, 1, 0),
+			Location: loc,
 		}, nil
 	}
 	return Period{}, fmt.Errorf("%w: unknown period type %q", ErrInvalid, periodType)
@@ -285,43 +291,43 @@ func (s *StatsService) TopAlbums(ctx context.Context, userID int64, p Period, li
 	return out, nil
 }
 
-// Patterns buckets plays by hour of day, day of week and month.
+// Patterns buckets plays by hour of day ("00"-"23"), day of week ("0" is
+// Sunday) and month ("01"-"12") in the period's location. SQLite only knows
+// UTC and the server's zone, so the bucketing happens here.
 func (s *StatsService) Patterns(ctx context.Context, userID int64, p Period) (models.ListeningPatterns, error) {
-	var patterns models.ListeningPatterns
-	var err error
-	if patterns.ByHour, err = s.bucket(ctx, userID, p, "%H"); err != nil {
-		return patterns, err
-	}
-	if patterns.ByDay, err = s.bucket(ctx, userID, p, "%w"); err != nil {
-		return patterns, err
-	}
-	patterns.ByMonth, err = s.bucket(ctx, userID, p, "%m")
-	return patterns, err
-}
-
-func (s *StatsService) bucket(ctx context.Context, userID int64, p Period, format string) ([]models.Bucket, error) {
 	start, end := p.bounds()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT strftime(?, played_at) AS bucket, COUNT(*)
-		FROM play_history
+		SELECT played_at FROM play_history
 		WHERE user_id = ? AND played_at >= ? AND played_at < ?
-		GROUP BY bucket
-		ORDER BY bucket
-	`, format, userID, start, end)
+	`, userID, start, end)
 	if err != nil {
-		return nil, err
+		return models.ListeningPatterns{}, err
 	}
 	defer rows.Close()
 
-	buckets := []models.Bucket{}
+	hours, days, months := map[string]int{}, map[string]int{}, map[string]int{}
 	for rows.Next() {
-		var b models.Bucket
-		if err := rows.Scan(&b.Label, &b.Value); err != nil {
-			return nil, err
+		var playedAt time.Time
+		if err := rows.Scan(&playedAt); err != nil {
+			return models.ListeningPatterns{}, err
 		}
-		buckets = append(buckets, b)
+		local := playedAt.In(p.Location)
+		hours[fmt.Sprintf("%02d", local.Hour())]++
+		days[fmt.Sprintf("%d", local.Weekday())]++
+		months[fmt.Sprintf("%02d", local.Month())]++
 	}
-	return buckets, rows.Err()
+	if err := rows.Err(); err != nil {
+		return models.ListeningPatterns{}, err
+	}
+	return models.ListeningPatterns{ByHour: buckets(hours), ByDay: buckets(days), ByMonth: buckets(months)}, nil
+}
+
+func buckets(counts map[string]int) []models.Bucket {
+	out := make([]models.Bucket, 0, len(counts))
+	for _, label := range slices.Sorted(maps.Keys(counts)) {
+		out = append(out, models.Bucket{Label: label, Value: counts[label]})
+	}
+	return out
 }
 
 // Discovery counts what the user heard for the first time in this period.
@@ -528,4 +534,64 @@ func (s *StatsService) Streaks(ctx context.Context, userID int64) (models.Insigh
 		insights.CurrentStreak = runs[0]
 	}
 	return insights, nil
+}
+
+// Record stores one listen. playedAt is written in sqliteTime so the period
+// comparisons above see it.
+func (s *StatsService) Record(ctx context.Context, userID int64, play models.PlayHistory) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO play_history(user_id, song_id, played_at, duration_listened, completion_rate, source)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, userID, play.SongID, play.PlayedAt.UTC().Format(sqliteTime), play.DurationListened, play.CompletionRate, play.Source)
+	return err
+}
+
+// History lists the user's listens, newest first, each with its full song.
+func (s *StatsService) History(ctx context.Context, userID int64, limit, offset int) ([]models.PlayHistory, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, song_id, played_at, duration_listened, completion_rate, COALESCE(source, '')
+		FROM play_history
+		WHERE user_id = ?
+		ORDER BY played_at DESC
+		LIMIT ? OFFSET ?
+	`, userID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	plays := []models.PlayHistory{}
+	for rows.Next() {
+		play := models.PlayHistory{UserID: userID}
+		if err := rows.Scan(&play.ID, &play.SongID, &play.PlayedAt, &play.DurationListened, &play.CompletionRate, &play.Source); err != nil {
+			return nil, err
+		}
+		plays = append(plays, play)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	songIDs := make([]int64, len(plays))
+	for i, play := range plays {
+		songIDs[i] = play.SongID
+	}
+	songs, err := s.library.Songs(ctx, songIDs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]models.Song, len(songs))
+	for _, song := range songs {
+		byID[song.ID] = song
+	}
+	listed := make([]models.PlayHistory, 0, len(plays))
+	for _, play := range plays {
+		song, ok := byID[play.SongID]
+		if !ok {
+			continue
+		}
+		play.Song = &song
+		listed = append(listed, play)
+	}
+	return listed, nil
 }

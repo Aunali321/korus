@@ -8,39 +8,59 @@ import (
 	"github.com/Aunali321/korus/internal/services"
 )
 
-// setFavorite is the shared body of the six favourite and follow endpoints.
+type songIDsRequest struct {
+	SongIDs []int64 `json:"song_ids" validate:"required,min=1"`
+}
+
+// setFavorite is the shared body of the album and artist favourite and follow
+// endpoints.
 func (h *Handler) setFavorite(c echo.Context, kind services.EntityKind, on bool) error {
 	user, _ := currentUser(c)
-	err := h.library.SetFavorite(c.Request().Context(), user.ID, kind, pathID(c, "id"), on)
+	err := h.library.SetFavorites(c.Request().Context(), user.ID, kind, []int64{pathID(c, "id")}, on)
 	if err != nil {
 		return serviceError(err, string(kind)+" not found", "FAVORITE_FAILED")
 	}
 	return c.JSON(http.StatusOK, map[string]bool{"success": true})
 }
 
-// FavSong godoc
-// @Summary Favorite song
-// @Tags Favorites
-// @Produce json
-// @Param id path int true "Song ID"
-// @Success 200 {object} map[string]bool
-// @Failure 404 {object} map[string]string
-// @Router /favorites/songs/{id} [post]
-// @Security BearerAuth
-func (h *Handler) FavSong(c echo.Context) error {
-	return h.setFavorite(c, services.EntitySong, true)
+func (h *Handler) setSongFavorites(c echo.Context, on bool) error {
+	user, _ := currentUser(c)
+	var req songIDsRequest
+	if err := bindAndValidate(c, &req); err != nil {
+		return err
+	}
+	if err := h.library.SetFavorites(c.Request().Context(), user.ID, services.EntitySong, req.SongIDs, on); err != nil {
+		return serviceError(err, "song not found", "FAVORITE_FAILED")
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"success": true})
 }
 
-// UnfavSong godoc
-// @Summary Unfavorite song
+// FavSongs godoc
+// @Summary Favorite songs
+// @Description Adds nothing when any id does not exist.
 // @Tags Favorites
+// @Accept json
 // @Produce json
-// @Param id path int true "Song ID"
+// @Param body body songIDsRequest true "songs"
 // @Success 200 {object} map[string]bool
-// @Router /favorites/songs/{id} [delete]
+// @Failure 404 {object} map[string]string
+// @Router /favorites/songs [post]
 // @Security BearerAuth
-func (h *Handler) UnfavSong(c echo.Context) error {
-	return h.setFavorite(c, services.EntitySong, false)
+func (h *Handler) FavSongs(c echo.Context) error {
+	return h.setSongFavorites(c, true)
+}
+
+// UnfavSongs godoc
+// @Summary Unfavorite songs
+// @Tags Favorites
+// @Accept json
+// @Produce json
+// @Param body body songIDsRequest true "songs"
+// @Success 200 {object} map[string]bool
+// @Router /favorites/songs [delete]
+// @Security BearerAuth
+func (h *Handler) UnfavSongs(c echo.Context) error {
+	return h.setSongFavorites(c, false)
 }
 
 // FavAlbum godoc

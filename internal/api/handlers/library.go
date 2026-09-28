@@ -4,38 +4,101 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
+
+	"github.com/Aunali321/korus/internal/services"
 )
 
-// Library godoc
-// @Summary Get library overview
+type browseRequest struct {
+	Sort  services.SortKey `query:"sort"`
+	Order string           `query:"order" validate:"omitempty,oneof=asc desc"`
+	Q     string           `query:"q"`
+}
+
+// browseParams reads a library listing request. Without an explicit order,
+// recently added lists newest first and every other key ascends.
+func browseParams(c echo.Context) (services.Browse, error) {
+	req := browseRequest{Sort: services.SortAdded}
+	if err := bindAndValidate(c, &req); err != nil {
+		return services.Browse{}, err
+	}
+	limit, offset := parseLimitOffset(c, 100, 500)
+	desc := req.Order == "desc" || (req.Order == "" && req.Sort == services.SortAdded)
+	return services.Browse{Sort: req.Sort, Desc: desc, Filter: req.Q, Limit: limit, Offset: offset}, nil
+}
+
+// BrowseSongs godoc
+// @Summary List library songs
 // @Tags Library
 // @Produce json
-// @Param limit query int false "max items (default: all)"
-// @Success 200 {object} map[string]interface{}
-// @Router /library [get]
+// @Param sort query string false "added, title, artist, album, year or random (default added)"
+// @Param order query string false "asc or desc (default desc for added, asc otherwise)"
+// @Param q query string false "filter across title, album and artist"
+// @Param limit query int false "max items (default 100, max 500)"
+// @Param offset query int false "offset"
+// @Success 200 {object} services.Page[models.Song]
+// @Failure 400 {object} map[string]string
+// @Router /library/songs [get]
 // @Security BearerAuth
-func (h *Handler) Library(c echo.Context) error {
-	ctx := c.Request().Context()
-	limit := parseOptionalLimit(c)
+func (h *Handler) BrowseSongs(c echo.Context) error {
+	b, err := browseParams(c)
+	if err != nil {
+		return err
+	}
+	page, err := h.library.BrowseSongs(c.Request().Context(), b)
+	if err != nil {
+		return serviceError(err, "not found", "LIBRARY_FAILED")
+	}
+	return c.JSON(http.StatusOK, page)
+}
 
-	artists, err := h.library.Artists(ctx, limit)
+// BrowseAlbums godoc
+// @Summary List library albums
+// @Tags Library
+// @Produce json
+// @Param sort query string false "added, title, artist or year (default added)"
+// @Param order query string false "asc or desc (default desc for added, asc otherwise)"
+// @Param q query string false "filter across title and album artist"
+// @Param limit query int false "max items (default 100, max 500)"
+// @Param offset query int false "offset"
+// @Success 200 {object} services.Page[models.Album]
+// @Failure 400 {object} map[string]string
+// @Router /library/albums [get]
+// @Security BearerAuth
+func (h *Handler) BrowseAlbums(c echo.Context) error {
+	b, err := browseParams(c)
+	if err != nil {
+		return err
+	}
+	page, err := h.library.BrowseAlbums(c.Request().Context(), b)
 	if err != nil {
 		return serviceError(err, "not found", "LIBRARY_FAILED")
 	}
-	albums, err := h.library.Albums(ctx, limit)
-	if err != nil {
-		return serviceError(err, "not found", "LIBRARY_FAILED")
-	}
-	songs, err := h.library.RecentlyAdded(ctx, limit)
-	if err != nil {
-		return serviceError(err, "not found", "LIBRARY_FAILED")
-	}
+	return c.JSON(http.StatusOK, page)
+}
 
-	return c.JSON(http.StatusOK, map[string]any{
-		"artists": artists,
-		"albums":  albums,
-		"songs":   songs,
-	})
+// BrowseArtists godoc
+// @Summary List library artists
+// @Tags Library
+// @Produce json
+// @Param sort query string false "added or name (default added)"
+// @Param order query string false "asc or desc (default desc for added, asc otherwise)"
+// @Param q query string false "filter by name"
+// @Param limit query int false "max items (default 100, max 500)"
+// @Param offset query int false "offset"
+// @Success 200 {object} services.Page[models.Artist]
+// @Failure 400 {object} map[string]string
+// @Router /library/artists [get]
+// @Security BearerAuth
+func (h *Handler) BrowseArtists(c echo.Context) error {
+	b, err := browseParams(c)
+	if err != nil {
+		return err
+	}
+	page, err := h.library.BrowseArtists(c.Request().Context(), b)
+	if err != nil {
+		return serviceError(err, "not found", "LIBRARY_FAILED")
+	}
+	return c.JSON(http.StatusOK, page)
 }
 
 // Artist godoc
@@ -99,10 +162,12 @@ func (h *Handler) Album(c echo.Context) error {
 
 	return c.JSON(http.StatusOK, map[string]any{
 		"id":         album.ID,
+		"artist_id":  album.ArtistID,
 		"title":      album.Title,
 		"year":       album.Year,
 		"cover_path": album.CoverPath,
 		"mbid":       album.MBID,
+		"created_at": album.CreatedAt,
 		"artist":     album.Artist,
 		"songs":      songs,
 	})

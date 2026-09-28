@@ -49,6 +49,15 @@ var (
 	ErrInvalid   = errors.New("invalid request")
 )
 
+// notFound reports a missing row as ErrNotFound and passes any other failure,
+// such as a cancelled request, through unchanged.
+func notFound(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
 // Song returns one song with its lyrics, album and credited performers.
 func (s *LibraryService) Song(ctx context.Context, id int64) (models.Song, error) {
 	var song models.Song
@@ -61,7 +70,7 @@ func (s *LibraryService) Song(ctx context.Context, id int64) (models.Song, error
 	`, id).Scan(&song.ID, &song.AlbumID, &song.Title, &track, &duration, &song.FilePath,
 		&lyrics, &lyricsSynced, &mbid)
 	if err != nil {
-		return song, ErrNotFound
+		return song, notFound(err)
 	}
 
 	if track.Valid {
@@ -181,7 +190,7 @@ func (s *LibraryService) Album(ctx context.Context, id int64) (models.Album, err
 	`, id)
 	album, err := db.ScanAlbum(row)
 	if err != nil {
-		return album, ErrNotFound
+		return album, notFound(err)
 	}
 	return album, nil
 }
@@ -230,21 +239,9 @@ func (s *LibraryService) Artist(ctx context.Context, id int64) (models.Artist, e
 	row := s.db.QueryRowContext(ctx, `SELECT `+db.ArtistColumns+` FROM artists a WHERE a.id = ?`, id)
 	artist, err := db.ScanArtist(row)
 	if err != nil {
-		return artist, ErrNotFound
+		return artist, notFound(err)
 	}
 	return artist, nil
-}
-
-// Artists returns the most recently added artists.
-func (s *LibraryService) Artists(ctx context.Context, limit int) ([]models.Artist, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT `+db.ArtistColumns+` FROM artists a ORDER BY a.created_at DESC LIMIT ?
-	`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return db.ScanArtists(rows)
 }
 
 // SongsByAlbum returns an album's tracks in track order.
@@ -269,17 +266,6 @@ func (s *LibraryService) SongsByArtist(ctx context.Context, artistID int64) ([]m
 		   OR EXISTS (SELECT 1 FROM song_artists sa WHERE sa.song_id = s.id AND sa.artist_id = ?)
 		ORDER BY s.id
 	`, artistID, artistID)
-}
-
-// RecentlyAdded returns the newest songs in the library.
-func (s *LibraryService) RecentlyAdded(ctx context.Context, limit int) ([]models.Song, error) {
-	return s.querySongs(ctx, `
-		SELECT `+db.SongColumns+`
-		FROM songs s
-		`+db.SongJoins+`
-		ORDER BY s.id DESC
-		LIMIT ?
-	`, limit)
 }
 
 // UserSongs returns one user-scoped slice of the library. days limits the
@@ -377,7 +363,7 @@ func (s *LibraryService) SimilarSongs(ctx context.Context, seedID int64, limit i
 		WHERE s.id = ?
 	`, seedID).Scan(&albumID, &year, &artistID)
 	if err != nil {
-		return nil, ErrNotFound
+		return nil, notFound(err)
 	}
 
 	return s.querySongs(ctx, `
@@ -434,26 +420,42 @@ var favoriteTables = map[EntityKind]struct{ table, column, entity string }{
 	EntityArtist: {"follows_artists", "artist_id", "artists"},
 }
 
-// SetFavorite adds or removes a favourite song, favourite album, or artist
-// follow. It reports ErrNotFound when the target does not exist.
-func (s *LibraryService) SetFavorite(ctx context.Context, userID int64, kind EntityKind, id int64, on bool) error {
+// SetFavorites adds or removes favourite songs, favourite albums, or artist
+// follows. Adding reports ErrNotFound, and changes nothing, when any target does
+// not exist.
+func (s *LibraryService) SetFavorites(ctx context.Context, userID int64, kind EntityKind, ids []int64, on bool) error {
 	t, ok := favoriteTables[kind]
 	if !ok {
 		return fmt.Errorf("unknown favorite kind %q", kind)
 	}
-	if !on {
-		_, err := s.db.ExecContext(ctx,
-			`DELETE FROM `+t.table+` WHERE user_id = ? AND `+t.column+` = ?`, userID, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
-	var exists int
-	if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM `+t.entity+` WHERE id = ?`, id).Scan(&exists); err != nil {
-		return ErrNotFound
+	for _, id := range ids {
+		if !on {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM `+t.table+` WHERE user_id = ? AND `+t.column+` = ?`, userID, id); err != nil {
+				return err
+			}
+			continue
+		}
+		res, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO `+t.table+`(user_id, `+t.column+`)
+			 SELECT ?, id FROM `+t.entity+` WHERE id = ?`, userID, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			var exists int
+			if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+t.entity+` WHERE id = ?`, id).Scan(&exists); err != nil {
+				return notFound(err)
+			}
+		}
 	}
-	_, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO `+t.table+`(user_id, `+t.column+`) VALUES(?, ?)`, userID, id)
-	return err
+	return tx.Commit()
 }
 
 // IsFavorite reports whether the user has favourited or follows the entity.
@@ -466,6 +468,26 @@ func (s *LibraryService) IsFavorite(ctx context.Context, userID int64, kind Enti
 	err := s.db.QueryRowContext(ctx,
 		`SELECT 1 FROM `+t.table+` WHERE user_id = ? AND `+t.column+` = ?`, userID, id).Scan(&exists)
 	return err == nil
+}
+
+// ArtistSeed picks the song an artist's radio grows from: the user's most
+// played track by the artist, or the artist's earliest added track when the
+// user has not played them.
+func (s *LibraryService) ArtistSeed(ctx context.Context, userID, artistID int64) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT s.id
+		FROM songs s
+		JOIN albums al ON al.id = s.album_id
+		WHERE al.artist_id = ?
+		   OR EXISTS (SELECT 1 FROM song_artists sa WHERE sa.song_id = s.id AND sa.artist_id = ?)
+		ORDER BY (SELECT COUNT(*) FROM play_history ph WHERE ph.song_id = s.id AND ph.user_id = ?) DESC, s.id
+		LIMIT 1
+	`, artistID, artistID, userID).Scan(&id)
+	if err != nil {
+		return 0, notFound(err)
+	}
+	return id, nil
 }
 
 // SongExists reports whether a song id resolves, for callers validating input

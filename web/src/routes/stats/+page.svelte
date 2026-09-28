@@ -1,10 +1,19 @@
 <script lang="ts">
+    import MicVocal from "@lucide/svelte/icons/mic-vocal";
+    import Disc3 from "@lucide/svelte/icons/disc-3";
     import { goto } from "$app/navigation";
     import BarChart3 from "@lucide/svelte/icons/bar-chart-3";
     import Clock from "@lucide/svelte/icons/clock";
     import Flame from "@lucide/svelte/icons/flame";
     import { api } from "$lib/api";
+    import { player } from "$lib/stores/player.svelte";
+    import { settings } from "$lib/stores/settings.svelte";
+    import { getArtistNames, type Song, countLabel, timeAgo } from "$lib/types";
     import Card from "$lib/components/Card.svelte";
+    import Artwork from "$lib/components/Artwork.svelte";
+    import StatTile from "$lib/components/StatTile.svelte";
+    import ExpandableSection from "$lib/components/ExpandableSection.svelte";
+    import ListeningPatternsChart from "$lib/components/ListeningPatternsChart.svelte";
     import type { PageData } from "./$types";
 
     let { data }: { data: PageData } = $props();
@@ -24,33 +33,33 @@
     const stats = $derived(data.bundle.stats);
     const history = $derived(data.bundle.history);
     const insights = $derived(data.bundle.insights);
+    const topSongs = $derived(stats.top_songs.map((item) => item.song));
 
     function selectPeriod(value: string) {
         goto(`?period=${value}`, { replaceState: true, noScroll: true, keepFocus: true });
     }
 
+    // History repeats songs, so a tap plays the one song the way a track row
+    // without a list does rather than queueing the history itself.
+    function playFromHistory(song: Song) {
+        if (settings.radioEnabled) player.startRadio(song);
+        else player.play(song);
+    }
+
     function formatDuration(seconds: number): string {
-        if (!seconds || isNaN(seconds)) return "0m";
+        if (!seconds) return "0m";
         const hours = Math.floor(seconds / 3600);
         const mins = Math.floor((seconds % 3600) / 60);
         if (hours > 0) return `${hours}h ${mins}m`;
         return `${mins}m`;
     }
-
-    function formatPlayedAt(timestamp: string): string {
-        const date = new Date(timestamp);
-        const now = new Date();
-        const diff = now.getTime() - date.getTime();
-        const mins = Math.floor(diff / 60000);
-        const hours = Math.floor(diff / 3600000);
-        const days = Math.floor(diff / 86400000);
-
-        if (mins < 60) return `${mins}m ago`;
-        if (hours < 24) return `${hours}h ago`;
-        if (days < 7) return `${days}d ago`;
-        return date.toLocaleDateString();
-    }
 </script>
+
+{#snippet rank(i: number)}
+    <div class="absolute top-2 left-2 w-6 h-6 bg-black/70 rounded-full flex items-center justify-center text-xs font-bold z-10 pointer-events-none">
+        {i + 1}
+    </div>
+{/snippet}
 
 <div class="p-4 md:p-6 space-y-6">
     <div class="space-y-4">
@@ -107,96 +116,94 @@
 
     {#if activeTab === "overview"}
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
-                <div class="text-3xl font-bold text-emerald-400">
-                    {stats.total_plays || 0}
-                </div>
-                <div class="text-sm text-zinc-400 mt-1">Total Plays</div>
-            </div>
-            <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
-                <div class="text-3xl font-bold text-cyan-400">
-                    {formatDuration(stats.total_duration || 0)}
-                </div>
-                <div class="text-sm text-zinc-400 mt-1">Listening Time</div>
-            </div>
-            <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
-                <div class="text-3xl font-bold text-purple-400">
-                    {stats.unique_songs || 0}
-                </div>
-                <div class="text-sm text-zinc-400 mt-1">Unique Songs</div>
-            </div>
-            <div class="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
-                <div class="text-3xl font-bold text-pink-400">
-                    {stats.unique_artists || 0}
-                </div>
-                <div class="text-sm text-zinc-400 mt-1">Unique Artists</div>
-            </div>
+            <StatTile value={stats.total_plays} label="Total Plays" accent="text-emerald-400" />
+            <StatTile value={formatDuration(stats.total_duration)} label="Listening Time" accent="text-cyan-400" />
+            <StatTile value={stats.unique_songs} label="Unique Songs" accent="text-purple-400" />
+            <StatTile value={stats.unique_artists} label="Unique Artists" accent="text-pink-400" />
         </div>
 
-        {#if stats.top_songs?.length > 0}
-            <section>
-                <h3 class="text-xl font-bold mb-4">Top Songs</h3>
-                <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-                    {#each stats.top_songs.slice(0, 5) as item, i (item.song.id)}
-                        <div class="relative">
-                            <div class="absolute top-2 left-2 w-6 h-6 bg-black/70 rounded-full flex items-center justify-center text-xs font-bold z-10">
-                                {i + 1}
-                            </div>
-                            <Card
-                                title={item.song.title}
-                                subtitle="{item.play_count} plays"
-                                image={api.getArtworkUrl(item.song.id)}
-                            />
+        {#if stats.total_plays > 0}
+            {#if stats.top_songs.length > 0}
+                <ExpandableSection title="Top Songs" items={stats.top_songs} limit={5}>
+                    {#snippet children(items)}
+                        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                            {#each items as item, i (item.song.id)}
+                                <div class="relative">
+                                    {@render rank(i)}
+                                    <Card
+                                        title={item.song.title}
+                                        subtitle={countLabel(item.play_count, 'play')}
+                                        image={api.getArtworkUrl(item.song.id)}
+                                        onPlay={() => player.playQueue(topSongs, i)}
+                                    />
+                                </div>
+                            {/each}
                         </div>
-                    {/each}
+                    {/snippet}
+                </ExpandableSection>
+            {/if}
+
+            {#if stats.top_artists.length > 0}
+                <ExpandableSection title="Top Artists" items={stats.top_artists} limit={6}>
+                    {#snippet children(items)}
+                        <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                            {#each items as item, i (item.artist.id)}
+                                <div class="relative">
+                                    {@render rank(i)}
+                                    <Card
+                                        title={item.artist.name}
+                                        subtitle={countLabel(item.play_count, 'play')}
+                                        image={item.artist.image_path ? api.getArtistImageUrl(item.artist.id) : undefined}
+                                        icon={MicVocal}
+                                        href="/artists/{item.artist.id}"
+                                        rounded
+                                    />
+                                </div>
+                            {/each}
+                        </div>
+                    {/snippet}
+                </ExpandableSection>
+            {/if}
+
+            {#if stats.top_albums.length > 0}
+                <ExpandableSection title="Top Albums" items={stats.top_albums} limit={5}>
+                    {#snippet children(items)}
+                        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                            {#each items as item, i (item.album.id)}
+                                <div class="relative">
+                                    {@render rank(i)}
+                                    <Card
+                                        title={item.album.title}
+                                        subtitle={countLabel(item.play_count, 'play')}
+                                        image={api.getArtworkUrl(item.album.id, "album")}
+                                        icon={Disc3}
+                                        href="/albums/{item.album.id}"
+                                    />
+                                </div>
+                            {/each}
+                        </div>
+                    {/snippet}
+                </ExpandableSection>
+            {/if}
+
+            <section>
+                <h3 class="text-xl font-bold mb-4">Listening Patterns</h3>
+                <ListeningPatternsChart patterns={stats.listening_patterns} />
+            </section>
+
+            <section>
+                <h3 class="text-xl font-bold mb-4">Discovery</h3>
+                <div class="grid grid-cols-3 gap-4">
+                    <StatTile value={stats.discovery.new_artists} label="New Artists" accent="text-emerald-400" />
+                    <StatTile value={stats.discovery.new_songs} label="New Songs" accent="text-cyan-400" />
+                    <StatTile
+                        value="{Math.round(stats.discovery.exploration_rate * 100)}%"
+                        label="Exploration"
+                        accent="text-purple-400"
+                    />
                 </div>
             </section>
-        {/if}
-
-        {#if stats.top_artists?.length > 0}
-            <section>
-                <h3 class="text-xl font-bold mb-4">Top Artists</h3>
-                <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
-                    {#each stats.top_artists.slice(0, 6) as item, i (item.artist.id)}
-                        <div class="relative">
-                            <div class="absolute top-2 left-2 w-6 h-6 bg-black/70 rounded-full flex items-center justify-center text-xs font-bold z-10">
-                                {i + 1}
-                            </div>
-                            <Card
-                                title={item.artist.name}
-                                subtitle="{item.play_count} plays"
-                                image={item.artist.image_path ? api.getArtistImageUrl(item.artist.id) : undefined}
-                                href="/artists/{item.artist.id}"
-                                rounded
-                            />
-                        </div>
-                    {/each}
-                </div>
-            </section>
-        {/if}
-
-        {#if stats.top_albums?.length > 0}
-            <section>
-                <h3 class="text-xl font-bold mb-4">Top Albums</h3>
-                <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-                    {#each stats.top_albums.slice(0, 5) as item, i (item.album.id)}
-                        <div class="relative">
-                            <div class="absolute top-2 left-2 w-6 h-6 bg-black/70 rounded-full flex items-center justify-center text-xs font-bold z-10">
-                                {i + 1}
-                            </div>
-                            <Card
-                                title={item.album.title}
-                                subtitle="{item.play_count} plays"
-                                image={api.getArtworkUrl(item.album.id)}
-                                href="/albums/{item.album.id}"
-                            />
-                        </div>
-                    {/each}
-                </div>
-            </section>
-        {/if}
-
-        {#if !stats.top_songs?.length && !stats.top_artists?.length && !stats.top_albums?.length}
+        {:else}
             <div class="text-center py-12 text-zinc-500">
                 <p>No listening data yet</p>
                 <p class="text-sm mt-1">
@@ -206,28 +213,34 @@
         {/if}
     {:else if activeTab === "history"}
         {#if history.length > 0}
-            <div class="space-y-2">
+            <ul class="space-y-2">
                 {#each history as item (item.id)}
-                    <div class="flex items-center gap-4 bg-zinc-900 border border-zinc-800 rounded-lg p-4 hover:bg-zinc-800/50">
-                        <div class="flex-1">
-                            <div class="font-medium">
-                                {item.song?.title || "Unknown"}
+                    <li>
+                        <button
+                            onclick={() => playFromHistory(item.song)}
+                            class="w-full flex items-center gap-3 md:gap-4 bg-zinc-900 border border-zinc-800 rounded-lg p-3 md:p-4 hover:bg-zinc-800/50 text-left"
+                        >
+                            <Artwork src={api.getArtworkUrl(item.song.id)} class="w-10 h-10 md:w-12 md:h-12 rounded" />
+                            <div class="flex-1 min-w-0">
+                                <div class="font-medium truncate {player.currentSong?.id === item.song.id ? 'text-emerald-400' : ''}">
+                                    {item.song.title}
+                                </div>
+                                <div class="text-sm text-zinc-400 truncate">
+                                    {getArtistNames(item.song)} • {timeAgo(item.played_at)}
+                                </div>
                             </div>
-                            <div class="text-sm text-zinc-400">
-                                {formatPlayedAt(item.played_at)}
+                            {#if item.source}
+                                <div class="hidden sm:block text-xs px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400">
+                                    {item.source}
+                                </div>
+                            {/if}
+                            <div class="text-xs md:text-sm text-zinc-500 shrink-0">
+                                {Math.round(item.completion_rate * 100)}%<span class="hidden sm:inline"> played</span>
                             </div>
-                        </div>
-                        {#if item.source}
-                            <div class="text-xs px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400">
-                                {item.source}
-                            </div>
-                        {/if}
-                        <div class="text-sm text-zinc-500">
-                            {Math.round((item.completion_rate || 0) * 100)}% played
-                        </div>
-                    </div>
+                        </button>
+                    </li>
                 {/each}
-            </div>
+            </ul>
         {:else}
             <div class="text-center py-12 text-zinc-500">
                 <p>No listening history yet</p>

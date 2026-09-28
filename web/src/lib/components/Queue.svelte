@@ -7,12 +7,15 @@
     import { fade } from "svelte/transition";
     import { player } from "$lib/stores/player.svelte";
     import { api } from "$lib/api";
+    import { modal } from "$lib/modal";
+    import { getArtistNames } from "$lib/types";
+    import Artwork from "./Artwork.svelte";
     import CreatePlaylistForm from "./CreatePlaylistForm.svelte";
 
     let { isOpen, onClose }: { isOpen: boolean; onClose: () => void } =
         $props();
 
-    function formatTime(seconds: number): string {
+    function formatTime(seconds?: number): string {
         if (!seconds) return "0:00";
         const mins = Math.floor(seconds / 60);
         const secs = Math.floor(seconds % 60);
@@ -21,9 +24,9 @@
 
     let saving = $state(false);
 
-    const upNextTracks = $derived(player.queue.slice(player.queueIndex + 1));
+    const upcoming = $derived(player.upcoming);
     const queueSongIds = $derived(
-        player.queue.slice(player.queueIndex).map((song) => song.id),
+        player.queue.slice(player.queueIndex).map((e) => e.song.id),
     );
 </script>
 
@@ -33,18 +36,23 @@
         class="fixed inset-0 bg-black/50 z-40 backdrop-blur-sm"
         onclick={onClose}
         aria-label="Close queue"
+        tabindex="-1"
     ></button>
 {/if}
 
 <div
-    class="fixed right-0 top-0 h-full w-full md:w-96 bg-zinc-950 border-l border-zinc-800 z-50 flex flex-col transform transition-transform duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform {isOpen
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="queue-title"
+    {@attach isOpen && modal(onClose)}
+    class="fixed right-0 top-0 h-full w-full md:w-96 bg-zinc-950 border-l border-zinc-800 z-50 flex flex-col slide-panel {isOpen
         ? 'translate-x-0'
-        : 'translate-x-full'}"
+        : 'translate-x-full slide-closed'}"
 >
     <div
         class="h-16 border-b border-zinc-800 flex items-center justify-between px-6"
     >
-        <h2 class="text-lg font-semibold">Now Playing</h2>
+        <h2 id="queue-title" class="text-lg font-semibold">Now Playing</h2>
         <div class="flex items-center gap-1">
             <button
                 onclick={() => (saving = !saving)}
@@ -58,6 +66,7 @@
             </button>
             <button
                 onclick={onClose}
+                aria-label="Close queue"
                 class="p-2 hover:bg-zinc-800 rounded-lg transition-colors"
             >
                 <X size={20} />
@@ -76,66 +85,79 @@
         {/if}
         {#if player.currentSong}
             <div class="p-6 border-b border-zinc-800">
-                <img
+                <Artwork
                     src={api.getArtworkUrl(player.currentSong.id)}
-                    alt={player.currentSong.title}
-                    class="w-full aspect-square object-cover rounded-lg mb-4 bg-zinc-800 shadow-lg shadow-black/40"
+                    class="w-full aspect-square rounded-lg mb-4 shadow-lg shadow-black/40"
                 />
                 <h3 class="font-bold text-xl mb-1">{player.currentSong.title}</h3>
-                <p class="text-zinc-400">
-                    {player.currentSong.artists?.map(a => a.name).join(', ') || "Unknown"}
-                </p>
+                <p class="text-zinc-400">{getArtistNames(player.currentSong)}</p>
             </div>
         {/if}
 
         <div class="flex-1 flex flex-col min-h-0">
-            <div class="px-6 py-4 border-b border-zinc-800">
+            <div class="px-6 py-3 border-b border-zinc-800 flex items-center justify-between">
                 <h3
                     class="text-sm font-semibold text-zinc-400 uppercase tracking-wider"
                 >
-                    Up Next ({upNextTracks.length})
+                    Up Next ({upcoming.length})
                 </h3>
+                {#if upcoming.length > 0}
+                    <button
+                        onclick={player.clearQueue}
+                        class="px-3 py-1 rounded-full text-sm text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+                    >
+                        Clear
+                    </button>
+                {/if}
             </div>
             {#if player.radioLoading}
-                <div class="flex items-center justify-center gap-2 py-8 text-zinc-400">
+                <div role="status" class="flex items-center justify-center gap-2 py-8 text-zinc-400">
                     <Loader2 size={16} class="animate-spin" />
                     <span class="text-sm">Loading radio...</span>
                 </div>
-            {:else if upNextTracks.length > 0}
+            {:else if upcoming.length > 0}
                 <div class="flex-1 min-h-0 pb-4">
-                <VList data={upNextTracks} style="height: 100%;" getKey={(track) => track.id}>
-                    {#snippet children(track, index)}
-                        <button
-                            onclick={() => player.playQueue(player.queue, player.queueIndex + 1 + index)}
-                            class="w-full flex items-center gap-3 p-3 mx-3 rounded-lg hover:bg-zinc-900 group cursor-pointer text-left"
-                        >
-                            <div
-                                class="text-sm text-zinc-500 w-6 text-center group-hover:hidden"
+                <VList data={upcoming} style="height: 100%;" getKey={(entry) => entry.key}>
+                    {#snippet children(entry, index)}
+                        <div class="queue-item flex items-center mx-3 rounded-lg hover:bg-zinc-900 group">
+                            <button
+                                onclick={() => player.jumpTo(entry.key)}
+                                class="flex-1 min-w-0 flex items-center gap-3 p-3 rounded-lg cursor-pointer text-left"
                             >
-                                {index + 1}
-                            </div>
-                            <div
-                                class="hidden group-hover:flex w-6 h-6 items-center justify-center"
+                                <div
+                                    class="text-sm text-zinc-500 w-6 text-center group-hover:hidden"
+                                >
+                                    {index + 1}
+                                </div>
+                                <div
+                                    class="hidden group-hover:flex w-6 h-6 items-center justify-center"
+                                >
+                                    <Play size={14} class="text-emerald-400" />
+                                </div>
+                                <Artwork
+                                    src={api.getArtworkUrl(entry.song.id)}
+                                    class="w-12 h-12 rounded"
+                                />
+                                <div class="flex-1 min-w-0">
+                                    <h4 class="text-sm font-medium truncate">
+                                        {entry.song.title}
+                                    </h4>
+                                    <p class="text-xs text-zinc-400 truncate">
+                                        {getArtistNames(entry.song)}
+                                    </p>
+                                </div>
+                                <div class="text-xs text-zinc-500">
+                                    {formatTime(entry.song.duration)}
+                                </div>
+                            </button>
+                            <button
+                                onclick={() => player.removeFromQueue(entry.key)}
+                                aria-label="Remove {entry.song.title} from queue"
+                                class="remove p-2 mr-2 rounded-full text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
                             >
-                                <Play size={14} class="text-emerald-400" />
-                            </div>
-                            <img
-                                src={api.getArtworkUrl(track.id)}
-                                alt={track.title}
-                                class="w-12 h-12 rounded object-cover bg-zinc-800"
-                            />
-                            <div class="flex-1 min-w-0">
-                                <h4 class="text-sm font-medium truncate">
-                                    {track.title}
-                                </h4>
-                                <p class="text-xs text-zinc-400 truncate">
-                                    {track.artists?.map(a => a.name).join(', ') || "Unknown"}
-                                </p>
-                            </div>
-                            <div class="text-xs text-zinc-500">
-                                {formatTime(track.duration)}
-                            </div>
-                        </button>
+                                <X size={16} />
+                            </button>
+                        </div>
                     {/snippet}
                 </VList>
                 </div>
@@ -147,3 +169,15 @@
         </div>
     {/if}
 </div>
+
+<style>
+    @media (hover: hover) {
+        .queue-item .remove {
+            opacity: 0;
+        }
+        .queue-item:hover .remove,
+        .queue-item .remove:focus-visible {
+            opacity: 1;
+        }
+    }
+</style>

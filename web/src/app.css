@@ -17,6 +17,23 @@
 	--dur-base: 180ms;
 	--dur-slow: 280ms;
 	--dur-overlay: 360ms;
+	--dur-panel: 420ms;
+}
+
+/* Side panels slide in and out. Closed, a panel is hidden only once it has
+   slid away, so it leaves the tab order and the accessibility tree without
+   cutting the animation short; opened, it is visible at once and can take
+   focus. */
+@utility slide-panel {
+	transition-property: transform, visibility;
+	transition-duration: var(--dur-panel), 0s;
+	transition-timing-function: var(--ease-spring);
+	will-change: transform;
+}
+
+@utility slide-closed {
+	visibility: hidden;
+	transition-delay: 0s, var(--dur-panel);
 }
 
 html {

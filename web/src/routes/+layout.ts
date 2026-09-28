@@ -8,7 +8,7 @@ import type { LayoutLoad } from './$types';
 export const prerender = false;
 export const ssr = false;
 
-const PUBLIC_ROUTES = ['/login', '/register', '/setup'];
+const PUBLIC_ROUTES = ['/login', '/register'];
 
 export const load: LayoutLoad = async ({ url }) => {
     if (!browser) return {};

@@ -52,41 +52,21 @@ func scanPlaylist(row interface{ Scan(...any) error }) (models.Playlist, error) 
 	return p, nil
 }
 
-// List returns the playlists the user can see: their own plus public ones.
-func (s *PlaylistService) List(ctx context.Context, userID int64, limit, offset int) ([]models.Playlist, error) {
+// List returns the playlists the user can see, their own plus public ones, or
+// only their own when owned is set. A negative limit returns every row.
+func (s *PlaylistService) List(ctx context.Context, userID int64, owned bool, limit, offset int) ([]models.Playlist, error) {
+	where := "p.public = 1 OR p.user_id = ?"
+	if owned {
+		where = "p.user_id = ?"
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT `+playlistColumns+`
 		FROM playlists p
 		JOIN users u ON u.id = p.user_id
-		WHERE p.public = 1 OR p.user_id = ?
-		ORDER BY p.created_at DESC
+		WHERE `+where+`
+		ORDER BY p.created_at DESC, p.id DESC
 		LIMIT ? OFFSET ?
 	`, userID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	playlists := []models.Playlist{}
-	for rows.Next() {
-		p, err := scanPlaylist(rows)
-		if err != nil {
-			continue
-		}
-		playlists = append(playlists, p)
-	}
-	return playlists, rows.Err()
-}
-
-// Mine returns only the playlists the user owns.
-func (s *PlaylistService) Mine(ctx context.Context, userID int64) ([]models.Playlist, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT `+playlistColumns+`
-		FROM playlists p
-		JOIN users u ON u.id = p.user_id
-		WHERE p.user_id = ?
-		ORDER BY p.created_at DESC
-	`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +93,7 @@ func (s *PlaylistService) Get(ctx context.Context, userID, id int64) (models.Pla
 	`, id)
 	p, err := scanPlaylist(row)
 	if err != nil {
-		return p, ErrNotFound
+		return p, notFound(err)
 	}
 	if !p.Public && p.UserID != userID {
 		return p, ErrForbidden
@@ -313,7 +293,7 @@ func (s *PlaylistService) SetCover(ctx context.Context, userID, id int64, path s
 func (s *PlaylistService) Cover(ctx context.Context, id int64) (string, error) {
 	var coverPath sql.NullString
 	if err := s.db.QueryRowContext(ctx, `SELECT cover_path FROM playlists WHERE id = ?`, id).Scan(&coverPath); err != nil {
-		return "", ErrNotFound
+		return "", notFound(err)
 	}
 	if coverPath.String == "" {
 		return "", ErrNotFound
@@ -324,7 +304,7 @@ func (s *PlaylistService) Cover(ctx context.Context, id int64) (string, error) {
 func (s *PlaylistService) requireOwner(ctx context.Context, userID, id int64) error {
 	var owner int64
 	if err := s.db.QueryRowContext(ctx, `SELECT user_id FROM playlists WHERE id = ?`, id).Scan(&owner); err != nil {
-		return ErrNotFound
+		return notFound(err)
 	}
 	if owner != userID {
 		return ErrForbidden

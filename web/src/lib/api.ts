@@ -7,11 +7,26 @@ import type {
   PlayHistory,
   SearchResults,
   Stats,
-  WrappedData,
   Insights,
-  ScanJob,
+  Lyrics,
+  MediaToken,
+  ScanStatus,
   SystemInfo,
   StreamingOptions,
+  HomeData,
+  FavoritesData,
+  AlbumDetail,
+  ArtistDetail,
+  Page,
+  BrowseQuery,
+  SongSort,
+  AlbumSort,
+  ArtistSort,
+  PlayerState,
+  SavedPlayerState,
+  Conversation,
+  ConversationMessage,
+  Wrapped,
 } from "./types";
 
 const API_URL_KEY = "korus_api_url";
@@ -87,41 +102,101 @@ async function refreshTokens(): Promise<boolean> {
   return refreshPromise;
 }
 
-async function request<T>(
+let sessionExpired: () => void = () => {};
+
+export function onSessionExpired(handler: () => void): void {
+  sessionExpired = handler;
+}
+
+export async function refreshSession(): Promise<boolean> {
+  const refreshed = await refreshTokens();
+  if (!refreshed) sessionExpired();
+  return refreshed;
+}
+
+export async function authorizedFetch(
   path: string,
   options: RequestInit = {},
-  retry = true,
-): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...((options.headers as Record<string, string>) || {}),
-  };
+): Promise<Response> {
+  const send = (token: string | null) =>
+    fetch(`${getApiUrl()}${path}`, {
+      ...options,
+      headers: {
+        ...((options.headers as Record<string, string>) || {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
 
   const token = getAccessToken();
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
+  const res = await send(token);
+  if (res.status !== 401 || !token) return res;
+  if (!(await refreshSession())) throw new ApiError(401, "Session expired");
+  return send(getAccessToken());
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
   }
+}
 
-  const res = await fetch(`${getApiUrl()}${path}`, {
-    ...options,
-    headers,
-  });
+export async function apiError(res: Response): Promise<ApiError> {
+  const body: { error?: string; message?: string } = await res
+    .json()
+    .catch(() => ({}));
+  return new ApiError(res.status, body.error || body.message || res.statusText);
+}
 
-  if (res.status === 401 && retry) {
-    const refreshed = await refreshTokens();
-    if (refreshed) {
-      return request<T>(path, options, false);
-    }
-    throw new Error("Unauthorized");
-  }
-
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(error.error || error.message || res.statusText);
-  }
-
+async function parse<T>(res: Response): Promise<T> {
+  if (!res.ok) throw await apiError(res);
   if (res.status === 204) return {} as T;
   return res.json();
+}
+
+function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return authorizedFetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...((options.headers as Record<string, string>) || {}),
+    },
+  }).then((res) => parse<T>(res));
+}
+
+function upload<T>(path: string, field: string, file: File): Promise<T> {
+  const body = new FormData();
+  body.append(field, file);
+  return authorizedFetch(path, { method: "POST", body }).then((res) =>
+    parse<T>(res),
+  );
+}
+
+function browse<T, S extends string>(
+  kind: string,
+  query: BrowseQuery<S>,
+  limit: number,
+  offset: number,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    sort: query.sort,
+    order: query.order,
+    limit: String(limit),
+    offset: String(offset),
+  });
+  if (query.q) params.set("q", query.q);
+  return request<Page<T>>(`/library/${kind}?${params}`, { signal });
+}
+
+function songIds(method: "POST" | "DELETE", path: string, ids: number[]) {
+  return request<{ success: boolean }>(path, {
+    method,
+    body: JSON.stringify({ song_ids: ids }),
+  });
 }
 
 export const api = {
@@ -151,33 +226,22 @@ export const api = {
   completeOnboarding: () =>
     request<{ success: boolean }>("/auth/onboarded", { method: "POST" }),
 
-  getLibrary: () =>
-    request<{ songs: Song[]; albums: Album[]; artists: Artist[] }>(`/library`),
+  browseSongs: (query: BrowseQuery<SongSort>, limit: number, offset = 0, signal?: AbortSignal) =>
+    browse<Song, SongSort>("songs", query, limit, offset, signal),
+
+  browseAlbums: (query: BrowseQuery<AlbumSort>, limit: number, offset = 0, signal?: AbortSignal) =>
+    browse<Album, AlbumSort>("albums", query, limit, offset, signal),
+
+  browseArtists: (query: BrowseQuery<ArtistSort>, limit: number, offset = 0, signal?: AbortSignal) =>
+    browse<Artist, ArtistSort>("artists", query, limit, offset, signal),
 
   getSong: (id: number) => request<Song>(`/songs/${id}`),
 
   getAlbum: (id: number) =>
-    request<{
-      id: number;
-      title: string;
-      year?: number;
-      cover_path?: string;
-      mbid?: string;
-      artist?: Artist;
-      songs: Song[];
-      created_at?: string;
-    }>(`/albums/${id}`),
+    request<AlbumDetail>(`/albums/${id}`),
 
   getArtist: (id: number) =>
-    request<{
-      id: number;
-      name: string;
-      bio?: string;
-      image_path?: string;
-      mbid?: string;
-      albums: Album[];
-      songs: Song[];
-    }>(`/artists/${id}`),
+    request<ArtistDetail>(`/artists/${id}`),
 
   search: (q: string, limit = 25, offset = 0) =>
     request<SearchResults>(
@@ -192,25 +256,16 @@ export const api = {
 
   getArtistImageUrl: (id: number) => `${getApiUrl()}/artist-image/${id}`,
 
-  // HLS streaming URL - returns manifest URL
-  getStreamUrl: (id: number, format?: string, bitrate?: number) => {
-    const token = getAccessToken();
-    let url = `${getApiUrl()}/stream/${id}/manifest.m3u8`;
-    const params: string[] = [];
-    if (token) params.push(`token=${token}`);
-    if (format) params.push(`format=${format}`);
-    if (bitrate) params.push(`bitrate=${bitrate}`);
-    if (params.length) url += "?" + params.join("&");
-    return url;
+  getMediaToken: (id: number) => request<MediaToken>(`/stream/${id}/token`),
+
+  getStreamUrl: (id: number, token: string, format: string, bitrate?: number) => {
+    const params = new URLSearchParams({ token, format });
+    if (bitrate) params.set("bitrate", String(bitrate));
+    return `${getApiUrl()}/stream/${id}/manifest.m3u8?${params}`;
   },
 
-  // Original file streaming URL (no transcoding)
-  getOriginalStreamUrl: (id: number) => {
-    const token = getAccessToken();
-    let url = `${getApiUrl()}/stream/${id}`;
-    if (token) url += `?token=${token}`;
-    return url;
-  },
+  getOriginalStreamUrl: (id: number, token: string) =>
+    `${getApiUrl()}/stream/${id}?${new URLSearchParams({ token })}`,
 
   // Download URL for full file download
   getDownloadUrl: (id: number, format?: string, bitrate?: number) => {
@@ -224,8 +279,7 @@ export const api = {
     return url;
   },
 
-  getLyrics: (id: number) =>
-    request<{ lyrics?: string; synced?: string }>(`/lyrics/${id}`),
+  getLyrics: (id: number) => request<Lyrics>(`/lyrics/${id}`),
 
   getStreamingOptions: () => request<StreamingOptions>("/streaming/options"),
 
@@ -237,27 +291,19 @@ export const api = {
       body: JSON.stringify(settings),
     }),
 
-  getPlayerState: () =>
-    request<{
-      current_song_id: number | null;
-      queue: number[];
-      queue_index: number;
-      progress: number;
-    }>("/player/state"),
+  getPlayerState: () => request<PlayerState>("/player/state"),
 
-  savePlayerState: (state: {
-    current_song_id: number | null;
-    queue: number[];
-    queue_index: number;
-    progress: number;
-  }) =>
+  savePlayerState: (state: SavedPlayerState) =>
     request<{ success: boolean }>("/player/state", {
       method: "PUT",
       body: JSON.stringify(state),
     }),
 
-  getPlaylists: (limit = 50, offset = 0) =>
-    request<Playlist[]>(`/playlists?limit=${limit}&offset=${offset}`),
+  getPlaylists: (limit: number, offset = 0, owned = false, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (owned) params.set("owned", "true");
+    return request<Playlist[]>(`/playlists?${params}`, { signal });
+  },
 
   getPlaylist: (id: number) => request<Playlist>(`/playlists/${id}`),
 
@@ -280,50 +326,32 @@ export const api = {
   updatePlaylist: (
     id: number,
     name: string,
-    description?: string,
-    isPublic?: boolean,
+    description: string,
+    isPublic: boolean,
   ) =>
     request<Playlist>(`/playlists/${id}`, {
       method: "PUT",
       body: JSON.stringify({ name, description, public: isPublic }),
     }),
 
-  uploadPlaylistCover: async (
-    id: number,
-    file: File,
-  ): Promise<{ cover_path: string }> => {
-    const formData = new FormData();
-    formData.append("cover", file);
-    const token = getAccessToken();
-    const headers: Record<string, string> = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(`${getApiUrl()}/playlists/${id}/cover`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
-    if (!res.ok) {
-      const error = await res.json().catch(() => ({ error: res.statusText }));
-      throw new Error(error.error || error.message || res.statusText);
-    }
-    return res.json();
-  },
+  uploadPlaylistCover: (id: number, file: File) =>
+    upload<{ cover_path: string }>(`/playlists/${id}/cover`, "cover", file),
 
-  getPlaylistCoverUrl: (id: number) => `${getApiUrl()}/playlists/${id}/cover`,
+  // A playlist without its own cover shows its first track's artwork.
+  getPlaylistArtworkUrl: (playlist: Playlist): string | undefined => {
+    if (playlist.cover_path) return `${getApiUrl()}/playlists/${playlist.id}/cover`;
+    if (playlist.first_song_id) return api.getArtworkUrl(playlist.first_song_id);
+    return undefined;
+  },
 
   deletePlaylist: (id: number) =>
     request<{ success: boolean }>(`/playlists/${id}`, { method: "DELETE" }),
 
-  addSongToPlaylist: (playlistId: number, songId: number) =>
-    request<{ success: boolean }>(`/playlists/${playlistId}/songs`, {
-      method: "POST",
-      body: JSON.stringify({ song_id: songId }),
-    }),
+  addToPlaylist: (playlistId: number, ids: number[]) =>
+    songIds("POST", `/playlists/${playlistId}/songs`, ids),
 
-  removeSongFromPlaylist: (playlistId: number, songId: number) =>
-    request<{ success: boolean }>(`/playlists/${playlistId}/songs/${songId}`, {
-      method: "DELETE",
-    }),
+  removeFromPlaylist: (playlistId: number, ids: number[]) =>
+    songIds("DELETE", `/playlists/${playlistId}/songs`, ids),
 
   reorderPlaylist: (playlistId: number, songIds: number[]) =>
     request<{ success: boolean }>(`/playlists/${playlistId}/reorder`, {
@@ -332,17 +360,11 @@ export const api = {
     }),
 
   getFavorites: () =>
-    request<{ songs: Song[]; albums: Album[]; artists: Artist[] }>(
-      "/favorites",
-    ),
+    request<FavoritesData>("/favorites"),
 
-  favoriteSong: (id: number) =>
-    request<{ success: boolean }>(`/favorites/songs/${id}`, { method: "POST" }),
+  favoriteSongs: (ids: number[]) => songIds("POST", "/favorites/songs", ids),
 
-  unfavoriteSong: (id: number) =>
-    request<{ success: boolean }>(`/favorites/songs/${id}`, {
-      method: "DELETE",
-    }),
+  unfavoriteSongs: (ids: number[]) => songIds("DELETE", "/favorites/songs", ids),
 
   favoriteAlbum: (id: number) =>
     request<{ success: boolean }>(`/favorites/albums/${id}`, {
@@ -373,6 +395,7 @@ export const api = {
   ) =>
     request<{ success: boolean }>("/history", {
       method: "POST",
+      keepalive: true,
       body: JSON.stringify({
         song_id: songId,
         duration_listened: durationListened,
@@ -383,22 +406,19 @@ export const api = {
     }),
 
   getHome: () =>
-    request<{
-      recent_plays: Song[];
-      recommendations: Song[];
-      new_additions: Album[];
-    }>("/home"),
+    request<HomeData>("/home"),
 
-  getStats: (period = "all_time") => request<Stats>(`/stats?period=${period}`),
-
-  getWrapped: (period = "year") =>
-    request<WrappedData>(`/stats/wrapped?period=${period}`),
+  getStats: (period = "all_time") =>
+    request<Stats>(
+      `/stats?period=${period}&utc_offset=${-new Date().getTimezoneOffset()}`,
+    ),
 
   getInsights: () => request<Insights>("/stats/insights"),
 
-  startScan: () => request<ScanJob>("/scan", { method: "POST" }),
+  startScan: () =>
+    request<{ scan_id: number; status: string }>("/scan", { method: "POST" }),
 
-  getScanStatus: () => request<ScanJob>("/scan/status"),
+  getScanStatus: () => request<ScanStatus>("/scan/status"),
 
   getSystemInfo: () => request<SystemInfo>("/admin/system"),
 
@@ -408,10 +428,16 @@ export const api = {
       body: JSON.stringify({ older_than_days: olderThanDays }),
     }),
 
-  health: () => request<{ status: string }>("/health"),
+  health: () =>
+    request<{ status: string; radio_enabled: boolean; timestamp: string }>(
+      "/health",
+    ),
 
   getRadio: (songId: number, limit = 20) =>
     request<{ songs: Song[] }>(`/radio/${songId}?limit=${limit}`),
+
+  getArtistRadioSeed: (artistId: number) =>
+    request<Song>(`/artists/${artistId}/radio-seed`),
 
   getAppSettings: () => request<{ radio_enabled: boolean }>("/admin/settings"),
 
@@ -428,23 +454,22 @@ export const api = {
     return url;
   },
 
-  restoreDatabase: async (
-    file: File,
-  ): Promise<{ message: string; safety_backup: string }> => {
-    const formData = new FormData();
-    formData.append("backup", file);
-    const token = getAccessToken();
-    const headers: Record<string, string> = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(`${getApiUrl()}/admin/database/restore`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
-    if (!res.ok) {
-      const error = await res.json().catch(() => ({ error: res.statusText }));
-      throw new Error(error.error || error.message || res.statusText);
-    }
-    return res.json();
-  },
+  getConversations: () =>
+    request<{ conversations: Conversation[] }>("/ai/conversations"),
+
+  getConversation: (id: number) =>
+    request<{ messages: ConversationMessage[] }>(`/ai/conversations/${id}`),
+
+  deleteConversation: (id: number) =>
+    request<{ success: boolean }>(`/ai/conversations/${id}`, { method: "DELETE" }),
+
+  getWrapped: (period: "month" | "year", refresh = false) =>
+    request<Wrapped>(`/ai/wrapped?period=${period}${refresh ? "&refresh=1" : ""}`),
+
+  restoreDatabase: (file: File) =>
+    upload<{ message: string; safety_backup: string }>(
+      "/admin/database/restore",
+      "backup",
+      file,
+    ),
 };

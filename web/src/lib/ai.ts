@@ -1,7 +1,8 @@
-import { getAccessToken, getApiUrl } from './api';
-import { api } from './api';
+import { api, apiError, ApiError, authorizedFetch } from './api';
 import { player } from './stores/player.svelte';
 import { favorites } from './stores/favorites.svelte';
+import { playlists } from './stores/playlists.svelte';
+import { toast } from './stores/toast.svelte';
 import type { Song } from './types';
 
 export interface UINode {
@@ -12,7 +13,7 @@ export interface UINode {
 
 export type ChatAction = {
 	type: 'action';
-	action: string;
+	action: 'play' | 'set_queue' | 'playback_control' | 'playlist_created' | 'playlist_updated' | 'favorite_changed';
 	songs?: Song[];
 	mode?: 'now' | 'next' | 'end';
 	playlist_id?: number;
@@ -22,51 +23,42 @@ export type ChatAction = {
 	on?: boolean;
 };
 
+// The conversation event always comes first, so a reply cancelled part way
+// still belongs to a known conversation.
 export type ChatEvent =
+	| { type: 'conversation'; conversation_id: number }
 	| { type: 'text'; delta: string }
 	| { type: 'tool'; name: string; phase: 'start' | 'end' }
-	| { type: 'ui'; spec: any }
+	| { type: 'ui'; spec: UINode }
 	| ChatAction
 	| { type: 'done'; conversation_id: number }
 	| { type: 'error'; message: string };
 
-function authHeaders(): Record<string, string> {
-	const token = getAccessToken();
-	return token ? { Authorization: `Bearer ${token}` } : {};
+export interface PlayerContext {
+	now_playing_id: number;
+	// Upcoming songs only: the current one is reported separately, and
+	// set_queue replaces exactly this list.
+	queue_ids: number[];
+	shuffle: boolean;
+	repeat: string;
 }
 
 // streamChat POSTs a message and parses the SSE response, invoking onEvent for
 // each event as it arrives.
-export interface PlayerContext {
-	now_playing_id?: number;
-	// Upcoming songs only: the current one is reported separately, and
-	// set_queue replaces exactly this list.
-	queue_ids?: number[];
-	shuffle?: boolean;
-	repeat?: string;
-}
-
 export async function streamChat(
 	message: string,
 	conversationId: number,
 	onEvent: (e: ChatEvent) => void,
-	player?: PlayerContext,
-	signal?: AbortSignal,
+	player: PlayerContext,
+	signal: AbortSignal,
 ): Promise<void> {
-	const res = await fetch(`${getApiUrl()}/ai/chat`, {
+	const res = await authorizedFetch('/ai/chat', {
 		method: 'POST',
-		headers: { 'Content-Type': 'application/json', ...authHeaders() },
-		body: JSON.stringify({
-			message,
-			conversation_id: conversationId || 0,
-			now_playing_id: player?.now_playing_id ?? 0,
-			queue_ids: player?.queue_ids ?? [],
-			shuffle: player?.shuffle ?? false,
-			repeat: player?.repeat ?? 'off',
-		}),
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ message, conversation_id: conversationId, ...player }),
 		signal,
 	});
-	if (!res.ok || !res.body) throw new Error(`chat failed (${res.status})`);
+	if (!res.ok || !res.body) throw await apiError(res);
 
 	const reader = res.body.getReader();
 	const decoder = new TextDecoder();
@@ -80,53 +72,44 @@ export async function streamChat(
 			const block = buf.slice(0, idx);
 			buf = buf.slice(idx + 2);
 			const line = block.split('\n').find((l) => l.startsWith('data:'));
-			if (!line) continue;
-			try {
-				onEvent(JSON.parse(line.slice(5).trim()));
-			} catch {
-				/* ignore malformed event */
-			}
+			if (line) onEvent(JSON.parse(line.slice(5).trim()));
 		}
 	}
 }
-
-async function get<T>(path: string): Promise<T> {
-	const res = await fetch(`${getApiUrl()}${path}`, { headers: authHeaders() });
-	if (!res.ok) throw new Error(String(res.status));
-	return res.json();
-}
-
-export const getWrapped = (period: 'month' | 'year' = 'month', refresh = false) =>
-	get<{ html: string; period_type: string; period_key: string; cached: boolean }>(
-		`/ai/wrapped?period=${period}${refresh ? '&refresh=1' : ''}`,
-	);
 
 // resolveSongs fetches full Song objects for the given IDs (UI specs only carry
-// brief song data; playback needs the full object).
+// brief song data; playback needs the full object). Songs gone from the
+// library are left out.
 async function resolveSongs(ids: number[]): Promise<Song[]> {
-	const out: Song[] = [];
-	for (const id of ids) {
-		try {
-			out.push(await api.getSong(id));
-		} catch {
-			/* skip missing */
-		}
+	const songs = await Promise.all(
+		ids.map((id) =>
+			api.getSong(id).catch((err) => {
+				if (err instanceof ApiError && err.status === 404) return null;
+				throw err;
+			}),
+		),
+	);
+	return songs.filter((s) => s !== null);
+}
+
+async function withSongs(ids: number[], use: (songs: Song[]) => void): Promise<void> {
+	let songs: Song[];
+	try {
+		songs = await resolveSongs(ids);
+	} catch {
+		toast.error("Couldn't load those songs");
+		return;
 	}
-	return out;
+	if (songs.length) use(songs);
 }
 
-export async function playSongIds(ids: number[]): Promise<void> {
-	const songs = await resolveSongs(ids);
-	if (songs.length) player.playQueue(songs);
-}
+export const playSongIds = (ids: number[]) => withSongs(ids, (songs) => player.playQueue(songs));
 
-export async function enqueueSongIds(ids: number[], position: 'next' | 'end' = 'end'): Promise<void> {
-	const songs = await resolveSongs(ids);
-	if (songs.length) player.enqueue(songs, position);
-}
+export const enqueueSongIds = (ids: number[], position: 'next' | 'end' = 'end') =>
+	withSongs(ids, (songs) => player.enqueue(songs, position));
 
 // runAction applies a chat action event (whose song payloads are already full
-// Song objects, resolved server-side) to the player.
+// Song objects, resolved server-side) to the player and the stores it changed.
 export function runAction(ev: ChatAction): void {
 	switch (ev.action) {
 		case 'play':
@@ -139,6 +122,10 @@ export function runAction(ev: ChatAction): void {
 			break;
 		case 'playback_control':
 			runPlaybackControl(ev.control);
+			break;
+		case 'playlist_created':
+		case 'playlist_updated':
+			if (ev.playlist_id) playlists.songsChanged(ev.playlist_id);
 			break;
 		case 'favorite_changed':
 			if (ev.entity && ev.entity_id) favorites.applyRemote(ev.entity, ev.entity_id, ev.on ?? true);

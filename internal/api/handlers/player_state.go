@@ -17,52 +17,83 @@ type PlayerState struct {
 	Progress      float64 `json:"progress"`
 }
 
+// savedPlayerState is a stored PlayerState with its queue resolved to songs, so
+// a client can resume without looking each id up.
+type savedPlayerState struct {
+	CurrentSongID *int          `json:"current_song_id"`
+	Songs         []models.Song `json:"songs"`
+	QueueIndex    int           `json:"queue_index"`
+	Progress      float64       `json:"progress"`
+}
+
 // GetPlayerState godoc
 // @Summary Get player state
+// @Description The saved queue resolved to songs. Songs removed since the save are skipped, and queue_index is adjusted to match.
 // @Tags Player
 // @Produce json
-// @Success 200 {object} PlayerState
+// @Success 200 {object} savedPlayerState
 // @Router /player/state [get]
 func (h *Handler) GetPlayerState(c echo.Context) error {
 	user := c.Get("user").(models.User)
+	ctx := c.Request().Context()
 
 	var currentSongID sql.NullInt64
 	var queueJSON sql.NullString
 	var queueIndex int
 	var progress float64
 
-	err := h.db.QueryRowContext(c.Request().Context(), `
+	err := h.db.QueryRowContext(ctx, `
 		SELECT current_song_id, queue_song_ids, queue_index, progress
 		FROM player_state WHERE user_id = ?
 	`, user.ID).Scan(&currentSongID, &queueJSON, &queueIndex, &progress)
 
 	if err == sql.ErrNoRows {
-		return c.JSON(http.StatusOK, PlayerState{Queue: []int{}})
+		return c.JSON(http.StatusOK, savedPlayerState{Songs: []models.Song{}})
 	}
 	if err != nil {
 		slog.Error("failed to get player state", "error", err, "user_id", user.ID)
 		return echo.NewHTTPError(http.StatusInternalServerError, map[string]string{"error": "failed to get player state"})
 	}
 
-	state := PlayerState{
-		QueueIndex: queueIndex,
-		Progress:   progress,
-		Queue:      []int{},
+	var ids []int64
+	if queueJSON.Valid && queueJSON.String != "" {
+		if err := json.Unmarshal([]byte(queueJSON.String), &ids); err != nil {
+			slog.Warn("failed to parse queue JSON", "error", err)
+			ids = nil
+		}
+	}
+	songs, err := h.library.Songs(ctx, ids)
+	if err != nil {
+		slog.Error("failed to resolve player queue", "error", err, "user_id", user.ID)
+		return echo.NewHTTPError(http.StatusInternalServerError, map[string]string{"error": "failed to get player state"})
 	}
 
+	state := savedPlayerState{
+		Songs:      songs,
+		QueueIndex: resolvedIndex(ids, songs, queueIndex),
+		Progress:   progress,
+	}
 	if currentSongID.Valid {
 		id := int(currentSongID.Int64)
 		state.CurrentSongID = &id
 	}
+	return c.JSON(http.StatusOK, state)
+}
 
-	if queueJSON.Valid && queueJSON.String != "" {
-		if err := json.Unmarshal([]byte(queueJSON.String), &state.Queue); err != nil {
-			slog.Warn("failed to parse queue JSON", "error", err)
-			state.Queue = []int{}
+// resolvedIndex maps an index into the saved ids onto the resolved songs, which
+// lack any ids that no longer exist.
+func resolvedIndex(ids []int64, songs []models.Song, index int) int {
+	found := make(map[int64]bool, len(songs))
+	for _, s := range songs {
+		found[s.ID] = true
+	}
+	resolved := 0
+	for _, id := range ids[:min(index, len(ids))] {
+		if found[id] {
+			resolved++
 		}
 	}
-
-	return c.JSON(http.StatusOK, state)
+	return min(resolved, max(len(songs)-1, 0))
 }
 
 // SavePlayerState godoc

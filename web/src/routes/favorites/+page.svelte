@@ -1,7 +1,14 @@
 <script lang="ts">
+    import MicVocal from "@lucide/svelte/icons/mic-vocal";
+    import Disc3 from "@lucide/svelte/icons/disc-3";
+    import Play from "@lucide/svelte/icons/play";
     import { api } from "$lib/api";
+    import { player } from "$lib/stores/player.svelte";
     import Card from "$lib/components/Card.svelte";
     import TrackRow from "$lib/components/TrackRow.svelte";
+    import ShuffleButton from "$lib/components/ShuffleButton.svelte";
+    import SelectButton from "$lib/components/SelectButton.svelte";
+    import { selectable } from "$lib/stores/selection.svelte";
     import { getAlbumArtistName } from "$lib/types";
     import type { PageData } from "./$types";
 
@@ -12,6 +19,8 @@
     const songs = $derived(data.favorites.songs);
     const albums = $derived(data.favorites.albums);
     const artists = $derived(data.favorites.artists);
+
+    selectable(() => (activeTab === "songs" ? songs : []));
 </script>
 
 <div class="p-6 space-y-6">
@@ -32,6 +41,17 @@
 
     {#if activeTab === "songs"}
         {#if songs.length > 0}
+            <div class="flex items-center gap-2">
+                <button
+                    onclick={() => player.playQueue(songs, 0)}
+                    class="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-black font-semibold rounded-full flex items-center gap-2"
+                >
+                    <Play size={18} fill="currentColor" />
+                    Play All
+                </button>
+                <ShuffleButton {songs} />
+                <SelectButton />
+            </div>
             <div class="space-y-1">
                 {#each songs as song, i (song.id)}
                     <TrackRow {song} index={i} {songs} />
@@ -52,6 +72,7 @@
                         image={album.cover_path
                             ? api.getArtworkUrl(album.id, "album")
                             : undefined}
+                        icon={Disc3}
                         href="/albums/{album.id}"
                     />
                 {/each}
@@ -69,6 +90,7 @@
                         title={artist.name}
                         subtitle="Artist"
                         image={artist.image_path ? api.getArtistImageUrl(artist.id) : undefined}
+                        icon={MicVocal}
                         href="/artists/{artist.id}"
                         rounded
                     />

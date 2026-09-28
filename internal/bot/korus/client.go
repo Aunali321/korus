@@ -323,12 +323,12 @@ func (c *Client) CreatePlaylist(ctx context.Context, name string, songIDs []int6
 
 func (c *Client) AddPlaylistSong(ctx context.Context, playlistID, songID int64) error {
 	path := "/api/playlists/" + strconv.FormatInt(playlistID, 10) + "/songs"
-	return c.do(ctx, http.MethodPost, path, map[string]int64{"song_id": songID}, nil)
+	return c.do(ctx, http.MethodPost, path, map[string][]int64{"song_ids": {songID}}, nil)
 }
 
 func (c *Client) RemovePlaylistSong(ctx context.Context, playlistID, songID int64) error {
-	path := "/api/playlists/" + strconv.FormatInt(playlistID, 10) + "/songs/" + strconv.FormatInt(songID, 10)
-	return c.do(ctx, http.MethodDelete, path, nil, nil)
+	path := "/api/playlists/" + strconv.FormatInt(playlistID, 10) + "/songs"
+	return c.do(ctx, http.MethodDelete, path, map[string][]int64{"song_ids": {songID}}, nil)
 }
 
 func (c *Client) Radio(ctx context.Context, seedID int64, limit int) ([]Song, error) {

@@ -1,0 +1,1 @@
+-- The normalised timestamps are the same instants, so there is nothing to restore.

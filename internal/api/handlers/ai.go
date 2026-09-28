@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,13 +28,15 @@ type chatRequest struct {
 }
 
 // AIChat streams an assistant turn as Server-Sent Events. Events are JSON
-// objects with a "type": text, tool, action, done, or error.
+// objects with a "type": conversation, text, tool, action, ui, done, or error.
+// The conversation event comes first, so a client that cancels the turn can
+// still continue the conversation.
 // @Summary Chat with the assistant
 // @Tags AI
 // @Accept json
 // @Produce text/event-stream
 // @Param body body chatRequest true "Message and player context"
-// @Success 200 {string} string "SSE stream of JSON events: text, tool, action, ui, done, error"
+// @Success 200 {string} string "SSE stream of JSON events: conversation, text, tool, action, ui, done, error"
 // @Router /ai/chat [post]
 // @Security BearerAuth
 func (h *Handler) AIChat(c echo.Context) error {
@@ -138,6 +141,7 @@ func (h *Handler) AIChat(c echo.Context) error {
 		},
 	}
 
+	send(map[string]any{"type": "conversation", "conversation_id": convID})
 	h.ai.AppendMessage(ctx, convID, "user", req.Message)
 
 	repeat := req.Repeat
@@ -150,12 +154,15 @@ func (h *Handler) AIChat(c echo.Context) error {
 		Shuffle:      req.Shuffle,
 		Repeat:       repeat,
 	}
-	if err := h.ai.Chat(ctx, user.ID, history, req.Message, pc, sink); err != nil {
+	err := h.ai.Chat(ctx, user.ID, history, req.Message, pc, sink)
+	// The reply is kept even when the client cancelled mid-stream, so history
+	// shows what the user saw.
+	if t := strings.TrimSpace(assistant.String()); t != "" {
+		h.ai.AppendMessage(context.WithoutCancel(ctx), convID, "assistant", t)
+	}
+	if err != nil {
 		send(map[string]any{"type": "error", "message": err.Error()})
 		return nil
-	}
-	if t := strings.TrimSpace(assistant.String()); t != "" {
-		h.ai.AppendMessage(ctx, convID, "assistant", t)
 	}
 	send(map[string]any{"type": "done", "conversation_id": convID})
 	return nil
@@ -200,7 +207,7 @@ func (h *Handler) GetConversation(c echo.Context) error {
 	if err != nil || owner != user.ID {
 		return echo.NewHTTPError(http.StatusNotFound, map[string]string{"error": "conversation not found", "code": "NOT_FOUND"})
 	}
-	msgs, err := h.ai.LoadHistory(ctx, id)
+	msgs, err := h.ai.Messages(ctx, id)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, map[string]string{"error": err.Error(), "code": "INTERNAL_ERROR"})
 	}

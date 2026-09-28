@@ -4,7 +4,8 @@
 	import { playSongIds, enqueueSongIds, type UINode } from '$lib/ai';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import { Play } from '@lucide/svelte';
+	import Play from '@lucide/svelte/icons/play';
+	import Artwork from './Artwork.svelte';
 
 	let { node }: { node: UINode } = $props();
 
@@ -47,7 +48,7 @@
 	{#if s}
 		<div class="group flex items-center gap-3 rounded-lg bg-zinc-900/60 p-2 transition-colors hover:bg-zinc-800/70">
 			<div class="relative h-12 w-12 shrink-0 overflow-hidden rounded">
-				<img src={api.getArtworkUrl(s.id)} alt="" class="h-full w-full object-cover" loading="lazy" />
+				<Artwork src={api.getArtworkUrl(s.id)} class="size-full" />
 				<button
 					onclick={() => playSongIds([s.id])}
 					class="absolute inset-0 grid place-items-center bg-black/50 opacity-0 transition-opacity group-hover:opacity-100"

@@ -1,8 +1,9 @@
 <script lang="ts">
     import X from "@lucide/svelte/icons/x";
-    import Mic from "@lucide/svelte/icons/mic";
+    import MessageSquareQuote from "@lucide/svelte/icons/message-square-quote";
     import { player } from "$lib/stores/player.svelte";
-    import { api } from "$lib/api";
+    import { api, ApiError } from "$lib/api";
+    import type { Lyrics } from "$lib/types";
 
     let { isOpen, onClose }: { isOpen: boolean; onClose: () => void } = $props();
 
@@ -14,6 +15,8 @@
     let lyrics = $state<string | null>(null);
     let syncedLyrics = $state<LyricLine[]>([]);
     let loading = $state(false);
+    let failed = $state(false);
+    let attempt = $state(0);
     let lyricsContainer = $state<HTMLDivElement | null>(null);
 
     function parseLRC(lrc: string): LyricLine[] {
@@ -53,38 +56,36 @@
         return /\[\d{2}:\d{2}/.test(text);
     }
 
+    function show(data: Lyrics) {
+        const lrcSource = data.synced || (data.lyrics && isLRCFormat(data.lyrics) ? data.lyrics : null);
+        syncedLyrics = lrcSource ? parseLRC(lrcSource) : [];
+        lyrics = lrcSource ? null : data.lyrics || null;
+    }
+
+    // A 404 means the song has no lyrics; any other failure is an error.
     $effect(() => {
         const song = player.currentSong;
-        if (!song || !isOpen) {
-            lyrics = null;
-            syncedLyrics = [];
-            return;
-        }
+        void attempt;
+        lyrics = null;
+        syncedLyrics = [];
+        failed = false;
+        if (!song || !isOpen) return;
 
+        let stale = false;
         loading = true;
         api.getLyrics(song.id)
             .then((data) => {
-                // Check synced field first, then check if lyrics field contains LRC
-                const lrcSource = data.synced || (data.lyrics && isLRCFormat(data.lyrics) ? data.lyrics : null);
-                
-                if (lrcSource) {
-                    syncedLyrics = parseLRC(lrcSource);
-                    lyrics = null;
-                } else if (data.lyrics) {
-                    lyrics = data.lyrics;
-                    syncedLyrics = [];
-                } else {
-                    lyrics = null;
-                    syncedLyrics = [];
-                }
+                if (!stale) show(data);
             })
-            .catch(() => {
-                lyrics = null;
-                syncedLyrics = [];
+            .catch((err) => {
+                if (!stale) failed = !(err instanceof ApiError && err.status === 404);
             })
             .finally(() => {
-                loading = false;
+                if (!stale) loading = false;
             });
+        return () => {
+            stale = true;
+        };
     });
 
     // Auto-scroll to current line
@@ -102,18 +103,20 @@
     }
 </script>
 
-<div
-    class="fixed top-0 right-0 bottom-0 w-full md:w-96 bg-zinc-900 border-l border-zinc-800 transform transition-transform duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform z-30 flex flex-col {isOpen
+<section
+    aria-labelledby="lyrics-title"
+    class="fixed top-0 right-0 bottom-0 w-full md:w-96 bg-zinc-900 border-l border-zinc-800 slide-panel z-30 flex flex-col {isOpen
         ? 'translate-x-0'
-        : 'translate-x-full'}"
+        : 'translate-x-full slide-closed'}"
 >
     <div class="flex items-center justify-between p-4 border-b border-zinc-800">
         <div class="flex items-center gap-2">
-            <Mic size={20} class="text-emerald-400" />
-            <h3 class="font-semibold">Lyrics</h3>
+            <MessageSquareQuote size={20} class="text-emerald-400" />
+            <h2 id="lyrics-title" class="font-semibold">Lyrics</h2>
         </div>
         <button
             onclick={onClose}
+            aria-label="Close lyrics"
             class="p-2 hover:bg-zinc-800 rounded-full transition-colors"
         >
             <X size={20} />
@@ -125,8 +128,18 @@
         class="flex-1 overflow-y-auto p-4 pb-28 scrollbar-thin"
     >
         {#if loading}
-            <div class="flex items-center justify-center h-32">
+            <div role="status" class="flex items-center justify-center h-32">
                 <span class="text-zinc-500">Loading lyrics...</span>
+            </div>
+        {:else if failed}
+            <div class="flex flex-col items-center justify-center gap-3 h-32 text-zinc-500">
+                <span>Couldn't load lyrics</span>
+                <button
+                    onclick={() => attempt++}
+                    class="px-4 py-1.5 rounded-full text-sm text-zinc-100 bg-zinc-800 hover:bg-zinc-700"
+                >
+                    Try again
+                </button>
             </div>
         {:else if syncedLyrics.length > 0}
             <div class="space-y-4 py-8">
@@ -150,7 +163,7 @@
             </div>
         {:else if player.currentSong}
             <div class="flex flex-col items-center justify-center h-32 text-zinc-500">
-                <Mic size={32} class="mb-2 opacity-50" />
+                <MessageSquareQuote size={32} class="mb-2 opacity-50" />
                 <span>No lyrics available</span>
             </div>
         {:else}
@@ -159,4 +172,4 @@
             </div>
         {/if}
     </div>
-</div>
+</section>

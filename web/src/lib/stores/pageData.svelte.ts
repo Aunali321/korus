@@ -1,43 +1,26 @@
+import { error } from '@sveltejs/kit';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { api } from '$lib/api';
-import type { Song, Album, Artist, Playlist, Stats, PlayHistory, Insights, WrappedData } from '$lib/types';
-
-export interface HomeData {
-    recent_plays: Song[];
-    new_additions: Album[];
-}
-
-export interface FavoritesData {
-    songs: Song[];
-    albums: Album[];
-    artists: Artist[];
-}
-
-export interface AlbumDetail {
-    id: number;
-    title: string;
-    year?: number;
-    cover_path?: string;
-    mbid?: string;
-    artist?: Artist;
-    songs: Song[];
-    created_at?: string;
-}
-
-export interface ArtistDetail {
-    id: number;
-    name: string;
-    bio?: string;
-    image_path?: string;
-    mbid?: string;
-    albums: Album[];
-    songs: Song[];
-}
+import { api, ApiError } from '$lib/api';
+import type { Playlist, Stats, PlayHistory, Insights, HomeData, FavoritesData, AlbumDetail, ArtistDetail } from '$lib/types';
 
 export interface StatsBundle {
     stats: Stats;
     history: PlayHistory[];
     insights: Insights;
+}
+
+/* Route loads read through these caches, so a failed request becomes the
+   page error with the server's status. `noun` names what a detail route
+   shows, for the missing and private cases. */
+function pageError(err: unknown, noun?: string): never {
+    if (!(err instanceof ApiError)) throw err;
+    if (noun && err.status === 404) missing(noun);
+    if (noun && err.status === 403) error(403, `This ${noun} is private.`);
+    error(err.status, err.message);
+}
+
+function missing(noun: string): never {
+    error(404, `This ${noun} doesn't exist or was removed.`);
 }
 
 /* Singleton cache for routes that fetch a single resource. */
@@ -57,7 +40,7 @@ function createCache<T>(fetcher: () => Promise<T>) {
             })
             .catch((err) => {
                 promise = null;
-                throw err;
+                pageError(err);
             });
         return promise;
     }
@@ -73,7 +56,7 @@ function createCache<T>(fetcher: () => Promise<T>) {
 
 /* Per-id cache for /:id detail routes. Uses SvelteMap/SvelteSet for
    proper reactivity without manual reassignment. */
-function createKeyedCache<T>(fetcher: (id: number) => Promise<T>) {
+function createKeyedCache<T>(noun: string, fetcher: (id: number) => Promise<T>) {
     const entries = new SvelteMap<number, T>();
     const loadingKeys = new SvelteSet<number>();
     const promises = new Map<number, Promise<T>>();
@@ -96,13 +79,18 @@ function createKeyedCache<T>(fetcher: (id: number) => Promise<T>) {
             .catch((err) => {
                 loadingKeys.delete(id);
                 promises.delete(id);
-                throw err;
+                pageError(err, noun);
             });
         promises.set(id, p);
         return p;
     }
 
     return {
+        parseId(param: string): number {
+            const id = Number(param);
+            if (!Number.isInteger(id) || id <= 0) missing(noun);
+            return id;
+        },
         get(id: number): T | undefined { return entries.get(id); },
         has(id: number): boolean { return entries.has(id); },
         isLoading(id: number): boolean { return loadingKeys.has(id); },
@@ -122,41 +110,10 @@ function createKeyedCache<T>(fetcher: (id: number) => Promise<T>) {
 
 export const homeCache = createCache<HomeData>(() => api.getHome());
 export const favoritesPageCache = createCache<FavoritesData>(() => api.getFavorites());
-export const playlistsCache = createCache<Playlist[]>(() => api.getPlaylists());
 
-/* Wrapped is keyed by period ("year" | "month"). */
-const wrappedEntries = new SvelteMap<string, WrappedData>();
-const wrappedPromises = new Map<string, Promise<WrappedData>>();
-export const wrappedCache = {
-    get(period: string): WrappedData | undefined { return wrappedEntries.get(period); },
-    has(period: string): boolean { return wrappedEntries.has(period); },
-    async load(period: string, force = false): Promise<WrappedData> {
-        const existing = wrappedEntries.get(period);
-        if (existing && !force) return existing;
-        const inflight = wrappedPromises.get(period);
-        if (inflight && !force) return inflight;
-        const p = api.getWrapped(period)
-            .then((result) => {
-                wrappedEntries.set(period, result);
-                wrappedPromises.delete(period);
-                return result;
-            })
-            .catch((err) => {
-                wrappedPromises.delete(period);
-                throw err;
-            });
-        wrappedPromises.set(period, p);
-        return p;
-    },
-    invalidate() {
-        wrappedEntries.clear();
-        wrappedPromises.clear();
-    }
-};
-
-export const albumDetailCache = createKeyedCache<AlbumDetail>((id) => api.getAlbum(id));
-export const artistDetailCache = createKeyedCache<ArtistDetail>((id) => api.getArtist(id));
-export const playlistDetailCache = createKeyedCache<Playlist>((id) => api.getPlaylist(id));
+export const albumDetailCache = createKeyedCache<AlbumDetail>('album', (id) => api.getAlbum(id));
+export const artistDetailCache = createKeyedCache<ArtistDetail>('artist', (id) => api.getArtist(id));
+export const playlistDetailCache = createKeyedCache<Playlist>('playlist', (id) => api.getPlaylist(id));
 
 /* Stats has a period selector, so it's keyed by period string. */
 const statsEntries = new SvelteMap<string, StatsBundle>();
@@ -188,7 +145,7 @@ export const statsCache = {
             return bundle;
         })().catch((err) => {
             statsPromises.delete(period);
-            throw err;
+            pageError(err);
         });
         statsPromises.set(period, p);
         return p;

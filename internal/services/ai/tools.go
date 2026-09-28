@@ -202,7 +202,7 @@ func (s *Service) myLibraryTool(userID int64) agent.Tool {
 
 			switch a.Source {
 			case "playlists":
-				playlists, err := s.playlists.Mine(ctx, userID)
+				playlists, err := s.playlists.List(ctx, userID, true, -1, 0)
 				if err != nil {
 					return agent.ToolResult{}, err
 				}

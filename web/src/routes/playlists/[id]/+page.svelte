@@ -1,53 +1,34 @@
 <script lang="ts">
-    import { goto, invalidate } from "$app/navigation";
-    import { untrack } from "svelte";
-    import Play from "@lucide/svelte/icons/play";
+    import { countLabel } from "$lib/types";
+    import { goto } from "$app/navigation";
     import Trash2 from "@lucide/svelte/icons/trash-2";
     import Edit2 from "@lucide/svelte/icons/edit-2";
     import Clock from "@lucide/svelte/icons/clock";
     import Upload from "@lucide/svelte/icons/upload";
+    import ListMusic from "@lucide/svelte/icons/list-music";
     import { api } from "$lib/api";
     import { player } from "$lib/stores/player.svelte";
     import { toast } from "$lib/stores/toast.svelte";
-    import { playlistDetailCache, playlistsCache } from "$lib/stores/pageData.svelte";
-    import TrackRow from "$lib/components/TrackRow.svelte";
+    import { auth } from "$lib/stores/auth.svelte";
+    import { playlists } from "$lib/stores/playlists.svelte";
+    import DetailHeader from "$lib/components/DetailHeader.svelte";
+    import PlayButton from "$lib/components/PlayButton.svelte";
+    import ShareButton from "$lib/components/ShareButton.svelte";
+    import ShuffleButton from "$lib/components/ShuffleButton.svelte";
+    import SelectButton from "$lib/components/SelectButton.svelte";
+    import PlaylistEditForm from "$lib/components/PlaylistEditForm.svelte";
+    import PlaylistTracks from "$lib/components/PlaylistTracks.svelte";
     import type { PageData } from "./$types";
 
     let { data }: { data: PageData } = $props();
 
     let editing = $state(false);
-    let editName = $state("");
     let coverFileInput = $state<HTMLInputElement | null>(null);
     let uploadingCover = $state(false);
 
     const playlist = $derived(data.playlist);
     const songs = $derived(playlist.songs ?? []);
-
-    $effect(() => {
-        const name = playlist.name;
-        untrack(() => {
-            if (!editing) editName = name;
-        });
-    });
-
-    async function saveEdit() {
-        if (!editName.trim()) return;
-        try {
-            await api.updatePlaylist(
-                playlist.id,
-                editName,
-                playlist.description,
-                playlist.public,
-            );
-            playlistDetailCache.set(playlist.id, { ...playlist, name: editName });
-            playlistsCache.invalidate();
-            await invalidate('app:playlists');
-            editing = false;
-            toast.success("Playlist updated");
-        } catch {
-            toast.error("Failed to update playlist");
-        }
-    }
+    const owned = $derived(auth.owns(playlist.owner.id));
 
     async function handleCoverUpload(e: Event) {
         const input = e.target as HTMLInputElement;
@@ -57,9 +38,7 @@
         uploadingCover = true;
         try {
             const result = await api.uploadPlaylistCover(playlist.id, file);
-            playlistDetailCache.set(playlist.id, { ...playlist, cover_path: result.cover_path });
-            playlistsCache.invalidate();
-            await invalidate('app:playlists');
+            await playlists.changed({ ...playlist, cover_path: result.cover_path });
             toast.success("Cover updated");
         } catch {
             toast.error("Failed to upload cover");
@@ -73,9 +52,7 @@
         if (!confirm("Delete this playlist?")) return;
         try {
             await api.deletePlaylist(playlist.id);
-            playlistDetailCache.invalidate(playlist.id);
-            playlistsCache.invalidate();
-            await invalidate('app:playlists');
+            playlists.removed(playlist.id);
             toast.success("Playlist deleted");
             goto("/playlists");
         } catch {
@@ -83,135 +60,94 @@
         }
     }
 
-    function getCoverUrl(): string | null {
-        if (playlist.cover_path) {
-            return api.getPlaylistCoverUrl(playlist.id);
-        }
-        if (playlist.first_song_id) {
-            return api.getArtworkUrl(playlist.first_song_id);
-        }
-        if (songs.length > 0) {
-            return api.getArtworkUrl(songs[0].id);
-        }
-        return null;
-    }
 
-    const coverUrl = $derived(getCoverUrl());
 </script>
 
-<div class="p-6">
-    <div class="flex gap-6 mb-8">
-        <div class="relative group">
-            {#if coverUrl}
-                <img
-                    src={coverUrl}
-                    alt={playlist.name}
-                    class="w-56 h-56 rounded-lg object-cover shadow-xl bg-zinc-800"
-                />
-            {:else}
-                <div class="w-56 h-56 rounded-lg bg-gradient-to-br from-zinc-700 to-zinc-800 flex items-center justify-center shadow-xl">
-                    <span class="text-6xl">🎵</span>
-                </div>
+<div class="p-4 md:p-6">
+    <DetailHeader
+        label="Playlist"
+        title={playlist.name}
+        description={playlist.description}
+        src={api.getPlaylistArtworkUrl(playlist)}
+        icon={ListMusic}
+        heading={editing ? editor : undefined}
+        cover={editing ? coverUpload : undefined}
+    >
+        {#snippet meta()}
+            {#if !owned}
+                <span>By <span class="text-zinc-100">{playlist.owner.username}</span></span>
+                <span aria-hidden="true">•</span>
             {/if}
-            {#if editing}
+            <span>{countLabel(songs.length, "song")}</span>
+            {#if playlist.public}
+                <span class="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 rounded text-xs">Public</span>
+            {/if}
+        {/snippet}
+        {#snippet actions()}
+            <PlayButton label="Play playlist" disabled={songs.length === 0} onclick={() => player.playQueue(songs, 0)} />
+            <ShuffleButton {songs} />
+            <SelectButton disabled={songs.length === 0} />
+            {#if owned}
                 <button
-                    onclick={() => coverFileInput?.click()}
-                    disabled={uploadingCover}
-                    class="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-lg"
+                    onclick={() => (editing = true)}
+                    disabled={editing}
+                    aria-label="Edit playlist"
+                    class="p-3 hover:bg-zinc-800 rounded-full disabled:opacity-50 disabled:hover:bg-transparent"
                 >
-                    <div class="text-center">
-                        {#if uploadingCover}
-                            <div class="text-sm">Uploading...</div>
-                        {:else}
-                            <Upload size={32} class="mx-auto mb-2" />
-                            <span class="text-sm">Upload Cover</span>
-                        {/if}
-                    </div>
+                    <Edit2 size={20} class="text-zinc-400" />
                 </button>
-                <input
-                    bind:this={coverFileInput}
-                    type="file"
-                    accept="image/*"
-                    class="hidden"
-                    onchange={handleCoverUpload}
-                />
-            {/if}
-        </div>
-        <div class="flex flex-col justify-end">
-            <p class="text-sm text-zinc-400 uppercase tracking-wider">Playlist</p>
-            {#if editing}
-                <form
-                    onsubmit={(e) => {
-                        e.preventDefault();
-                        saveEdit();
-                    }}
-                    class="flex gap-2 mt-2"
+                <button
+                    onclick={deletePlaylist}
+                    aria-label="Delete playlist"
+                    class="p-3 hover:bg-zinc-800 rounded-full"
                 >
-                    <input
-                        type="text"
-                        bind:value={editName}
-                        class="text-3xl font-bold bg-transparent border-b border-zinc-600 focus:outline-none focus:border-emerald-500"
-                    />
-                    <button type="submit" class="text-emerald-400 text-sm">Save</button>
-                    <button
-                        type="button"
-                        onclick={() => (editing = false)}
-                        class="text-zinc-400 text-sm"
-                    >Cancel</button>
-                </form>
-            {:else}
-                <h1 class="text-5xl font-bold mt-2 mb-4">{playlist.name}</h1>
+                    <Trash2 size={20} class="text-zinc-400 hover:text-red-400" />
+                </button>
             {/if}
-            {#if playlist.description}
-                <p class="text-zinc-400 mb-2">{playlist.description}</p>
+            {#if playlist.public || owned}
+                <ShareButton label="Share playlist" title={playlist.name} path="/playlists/{playlist.id}" />
             {/if}
-            <div class="text-sm text-zinc-400">
-                {songs.length} songs
-                {#if playlist.public}
-                    <span class="ml-2 px-2 py-0.5 bg-emerald-500/20 text-emerald-400 rounded text-xs">Public</span>
+        {/snippet}
+    </DetailHeader>
+
+    {#snippet editor()}
+        <PlaylistEditForm {playlist} onclose={() => (editing = false)} />
+    {/snippet}
+
+    {#snippet coverUpload()}
+        <button
+            onclick={() => coverFileInput?.click()}
+            disabled={uploadingCover}
+            aria-label="Upload cover"
+            class="cover-upload absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity flex items-center justify-center rounded-lg"
+        >
+            <div class="text-center">
+                {#if uploadingCover}
+                    <div class="text-sm">Uploading...</div>
+                {:else}
+                    <Upload size={32} class="mx-auto mb-2" />
+                    <span class="text-sm">Upload Cover</span>
                 {/if}
             </div>
-        </div>
-    </div>
-
-    <div class="flex items-center gap-4 mb-6">
-        <button
-            onclick={() => songs.length && player.playQueue(songs, 0)}
-            disabled={songs.length === 0}
-            class="w-14 h-14 bg-emerald-500 rounded-full flex items-center justify-center hover:scale-105 shadow-lg disabled:opacity-50"
-        >
-            <Play size={24} fill="currentColor" class="text-black ml-1" />
         </button>
-        <button
-            onclick={() => (editing = true)}
-            class="p-3 hover:bg-zinc-800 rounded-full"
-        >
-            <Edit2 size={20} class="text-zinc-400" />
-        </button>
-        <button
-            onclick={deletePlaylist}
-            class="p-3 hover:bg-zinc-800 rounded-full"
-        >
-            <Trash2 size={20} class="text-zinc-400 hover:text-red-400" />
-        </button>
-    </div>
+        <input
+            bind:this={coverFileInput}
+            type="file"
+            accept="image/*"
+            class="hidden"
+            onchange={handleCoverUpload}
+        />
+    {/snippet}
 
     {#if songs.length > 0}
-        <div class="border-b border-zinc-800 pb-2 mb-2 flex items-center text-xs text-zinc-500 uppercase tracking-wider px-3">
+        <div class="border-b border-zinc-800 pb-2 mb-2 flex items-center text-xs text-zinc-500 uppercase tracking-wider px-3 {owned ? 'pl-11' : ''}">
             <span class="w-10">#</span>
             <span class="flex-1">Title</span>
             <Clock size={14} class="mr-3" />
         </div>
-        <div class="space-y-1">
-            {#each songs as song, i (song.id)}
-                <TrackRow
-                    {song}
-                    index={i}
-                    {songs}
-                    playlistId={playlist.id}
-                />
-            {/each}
-        </div>
+        {#key playlist.id}
+            <PlaylistTracks {playlist} {songs} {owned} />
+        {/key}
     {:else}
         <div class="text-center py-12 text-zinc-500">
             <p>This playlist is empty</p>
@@ -219,3 +155,11 @@
         </div>
     {/if}
 </div>
+
+<style>
+    @media (hover: none) {
+        .cover-upload {
+            opacity: 1;
+        }
+    }
+</style>

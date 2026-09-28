@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { RefreshCw } from '@lucide/svelte';
-	import { getWrapped } from '$lib/ai';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import { api } from '$lib/api';
 	import WrappedRenderer from '$lib/components/WrappedRenderer.svelte';
 
 	let period = $state<'month' | 'year'>('month');
@@ -15,7 +15,7 @@
 		else loading = true;
 		error = '';
 		try {
-			const res = await getWrapped(period, refresh);
+			const res = await api.getWrapped(period, refresh);
 			html = res.html;
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Failed to load your Wrapped.';
@@ -42,6 +42,7 @@
 			onclick={() => load(true)}
 			disabled={loading || regenerating}
 			title="Regenerate this Wrapped with a fresh design"
+			aria-label="Regenerate"
 			class="flex items-center gap-1.5 rounded-full bg-black/40 px-3 py-1.5 text-sm text-white/70 backdrop-blur transition-colors hover:text-white disabled:opacity-50"
 		>
 			<RefreshCw class="h-4 w-4 {regenerating ? 'animate-spin' : ''}" />

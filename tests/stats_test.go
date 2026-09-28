@@ -3,9 +3,11 @@ package tests
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/Aunali321/korus/internal/models"
 	"github.com/Aunali321/korus/internal/services"
 )
 
@@ -38,7 +40,7 @@ func TestTodayIncludesTodaysPlays(t *testing.T) {
 	play(t, database, userID, songIDs[0], time.Now(), 120, 1.0)
 
 	for _, name := range []string{"today", "hour", "week", "month", "year", "all_time", ""} {
-		period := services.ResolvePeriod(name)
+		period := services.ResolvePeriod(name, time.Local)
 		overview, err := stats.Overview(ctx, userID, period)
 		if err != nil {
 			t.Fatalf("overview %q: %v", name, err)
@@ -58,7 +60,7 @@ func TestPeriodExcludesOlderPlays(t *testing.T) {
 
 	play(t, database, userID, songIDs[0], time.Now().AddDate(0, 0, -10), 60, 1.0)
 
-	week, err := stats.Overview(ctx, userID, services.ResolvePeriod("week"))
+	week, err := stats.Overview(ctx, userID, services.ResolvePeriod("week", time.Local))
 	if err != nil {
 		t.Fatalf("week: %v", err)
 	}
@@ -66,7 +68,7 @@ func TestPeriodExcludesOlderPlays(t *testing.T) {
 		t.Fatalf("week counted %d plays, want 0", week.TotalPlays)
 	}
 
-	month, err := stats.Overview(ctx, userID, services.ResolvePeriod("month"))
+	month, err := stats.Overview(ctx, userID, services.ResolvePeriod("month", time.Local))
 	if err != nil {
 		t.Fatalf("month: %v", err)
 	}
@@ -88,7 +90,7 @@ func TestStatsReport(t *testing.T) {
 	}
 	play(t, database, userID, songIDs[2], now, 200, 0.8)
 
-	report, err := stats.Report(ctx, userID, services.ResolvePeriod("week"))
+	report, err := stats.Report(ctx, userID, services.ResolvePeriod("week", time.Local))
 	if err != nil {
 		t.Fatalf("report: %v", err)
 	}
@@ -142,7 +144,7 @@ func TestDiscoveryExcludesPreviouslyHeard(t *testing.T) {
 	// First time ever this week: a discovery.
 	play(t, database, userID, songIDs[2], time.Now(), 60, 1.0)
 
-	week := services.ResolvePeriod("week")
+	week := services.ResolvePeriod("week", time.Local)
 	overview, err := stats.Overview(ctx, userID, week)
 	if err != nil {
 		t.Fatalf("overview: %v", err)
@@ -168,7 +170,7 @@ func TestSummaryMatchesReport(t *testing.T) {
 		play(t, database, userID, songIDs[0], now.Add(-time.Duration(i)*time.Hour), 150, 1.0)
 	}
 
-	period := services.ResolvePeriod("month")
+	period := services.ResolvePeriod("month", time.Local)
 	report, err := stats.Report(ctx, userID, period)
 	if err != nil {
 		t.Fatalf("report: %v", err)
@@ -285,7 +287,7 @@ func TestStatsWithNoHistory(t *testing.T) {
 	userID, _ := seedLibrary(t, database)
 	stats := newStatsService(t, database)
 
-	report, err := stats.Report(ctx, userID, services.ResolvePeriod("week"))
+	report, err := stats.Report(ctx, userID, services.ResolvePeriod("week", time.Local))
 	if err != nil {
 		t.Fatalf("report: %v", err)
 	}
@@ -298,5 +300,66 @@ func TestStatsWithNoHistory(t *testing.T) {
 	}
 	if insights.CurrentStreak != 0 || insights.LongestStreak != 0 {
 		t.Fatalf("streaks = %+v, want zeroes", insights)
+	}
+}
+
+// Plays recorded through the service must land inside period windows and come
+// back with their full song, which both clients parse as a regular Song.
+func TestRecordedPlaysAreListedAndCounted(t *testing.T) {
+	database := newTestDB(t)
+	defer database.Close()
+	ctx := context.Background()
+	userID, songIDs := seedLibrary(t, database)
+	stats := newStatsService(t, database)
+
+	at := time.Now().In(time.FixedZone("IST", 5*3600+1800)).Add(-time.Minute)
+	if err := stats.Record(ctx, userID, models.PlayHistory{
+		SongID: songIDs[1], PlayedAt: at, DurationListened: 90, CompletionRate: 0.5, Source: "web",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := stats.PlayCount(ctx, userID, services.ResolvePeriod("hour", time.Local)); n != 1 {
+		t.Fatalf("hour play count = %d, want 1", n)
+	}
+	plays, err := stats.History(ctx, userID, 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plays) != 1 {
+		t.Fatalf("history has %d plays, want 1", len(plays))
+	}
+	play := plays[0]
+	if play.Song == nil || play.Song.ID != songIDs[1] || play.Song.Album == nil || play.Song.Duration == nil {
+		t.Fatalf("history song = %+v, want the full song", play.Song)
+	}
+	if !play.PlayedAt.Equal(at.Truncate(time.Second)) {
+		t.Fatalf("played_at = %v, want %v", play.PlayedAt, at.Truncate(time.Second))
+	}
+}
+
+// Hours are bucketed in the listener's zone: a half-hour offset moves a play
+// into a different hour than its UTC timestamp.
+func TestPatternsBucketInListenerZone(t *testing.T) {
+	database := newTestDB(t)
+	defer database.Close()
+	ctx := context.Background()
+	userID, songIDs := seedLibrary(t, database)
+	stats := newStatsService(t, database)
+
+	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour).Add(45 * time.Minute)
+	play(t, database, userID, songIDs[0], at, 120, 1.0)
+
+	zone := time.FixedZone("", 330*60)
+	patterns, err := stats.Patterns(ctx, userID, services.ResolvePeriod("all_time", zone))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%02d", at.In(zone).Hour())
+	if want == fmt.Sprintf("%02d", at.Hour()) {
+		t.Fatal("test play should fall in different UTC and local hours")
+	}
+	if len(patterns.ByHour) != 1 || patterns.ByHour[0].Label != want || patterns.ByHour[0].Value != 1 {
+		t.Fatalf("by_hour = %+v, want one play in hour %s", patterns.ByHour, want)
 	}
 }
