@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -217,6 +218,7 @@ func (h *HLSHandler) InitSegment(c echo.Context) error {
 
 	data, err := h.hls.Generator.GenerateInitSegment(ctx, req)
 	if err != nil {
+		slog.Error("init segment generation failed", "track_id", id, "format", format, "error", err)
 		return echo.NewHTTPError(http.StatusInternalServerError, map[string]string{"error": "init segment generation failed", "code": "SEGMENT_FAILED"})
 	}
 
@@ -294,6 +296,7 @@ func (h *HLSHandler) Segment(c echo.Context) error {
 
 	data, err := h.hls.Generator.GenerateSegment(ctx, req)
 	if err != nil {
+		slog.Error("segment generation failed", "track_id", id, "segment", segmentNum, "format", format, "error", err)
 		return echo.NewHTTPError(http.StatusInternalServerError, map[string]string{"error": "segment generation failed", "code": "SEGMENT_FAILED"})
 	}
 

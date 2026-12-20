@@ -69,23 +69,21 @@ func (g *Generator) trackKey(req SegmentRequest) string {
 	return fmt.Sprintf("%d:%s:%d", req.TrackID, req.Format, req.Bitrate)
 }
 
-// GenerateAllSegments generates all segments for a track at once using ffmpeg's HLS muxer
-func (g *Generator) GenerateAllSegments(ctx context.Context, req SegmentRequest) error {
-	trackKey := g.trackKey(req)
-	cacheKey := g.cache.InitKey(req.TrackID, req.Format, req.Bitrate)
-
-	// Check if already generated
-	if g.cache.Has(cacheKey) {
+// GenerateAllSegments generates all segments for a track at once using ffmpeg's HLS muxer.
+// Eviction removes files individually, so it checks the wanted key rather than assuming
+// a cached init segment means the whole track is still present.
+func (g *Generator) GenerateAllSegments(ctx context.Context, req SegmentRequest, wantKey string) error {
+	if g.cache.Has(wantKey) {
 		return nil
 	}
 
 	// Lock to prevent concurrent generation of same track
-	mu := g.getGenerationLock(trackKey)
+	mu := g.getGenerationLock(g.trackKey(req))
 	mu.Lock()
 	defer mu.Unlock()
 
 	// Double-check after acquiring lock
-	if g.cache.Has(cacheKey) {
+	if g.cache.Has(wantKey) {
 		return nil
 	}
 
@@ -151,7 +149,7 @@ func (g *Generator) GenerateAllSegments(ctx context.Context, req SegmentRequest)
 	if err != nil {
 		return fmt.Errorf("read init segment: %w", err)
 	}
-	if err := g.cache.Put(cacheKey, initData, ".mp4"); err != nil {
+	if err := g.cache.Put(g.cache.InitKey(req.TrackID, req.Format, req.Bitrate), initData, ".mp4"); err != nil {
 		slog.Warn("failed to cache init segment", "error", err)
 	}
 
@@ -201,7 +199,7 @@ func (g *Generator) GenerateInitSegment(ctx context.Context, req SegmentRequest)
 	}
 
 	// Generate all segments (will cache them)
-	if err := g.GenerateAllSegments(ctx, req); err != nil {
+	if err := g.GenerateAllSegments(ctx, req, cacheKey); err != nil {
 		return nil, err
 	}
 
@@ -222,7 +220,7 @@ func (g *Generator) GenerateSegment(ctx context.Context, req SegmentRequest) ([]
 	}
 
 	// Generate all segments (will cache them)
-	if err := g.GenerateAllSegments(ctx, req); err != nil {
+	if err := g.GenerateAllSegments(ctx, req, cacheKey); err != nil {
 		return nil, err
 	}
 
@@ -279,7 +277,7 @@ func (g *Generator) GenerateManifest(ctx context.Context, req SegmentRequest, to
 	}
 
 	// Generate segments first (this will also cache the manifest)
-	if err := g.GenerateAllSegments(ctx, req); err != nil {
+	if err := g.GenerateAllSegments(ctx, req, manifestKey); err != nil {
 		return nil, err
 	}
 
