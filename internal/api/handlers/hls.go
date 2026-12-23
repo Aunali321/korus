@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -276,11 +277,6 @@ func (h *HLSHandler) Segment(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, map[string]string{"error": "database error", "code": "DB_ERROR"})
 	}
 
-	segmentCount := hls.CalculateSegmentCount(meta.DurationMs, h.hls.SegmentDuration())
-	if segmentNum < 0 || segmentNum >= segmentCount {
-		return echo.NewHTTPError(http.StatusNotFound, map[string]string{"error": "segment not found", "code": "SEGMENT_NOT_FOUND"})
-	}
-
 	ctx := c.Request().Context()
 	req := hls.SegmentRequest{
 		TrackID:    meta.ID,
@@ -295,6 +291,9 @@ func (h *HLSHandler) Segment(c echo.Context) error {
 	}
 
 	data, err := h.hls.Generator.GenerateSegment(ctx, req)
+	if errors.Is(err, hls.ErrSegmentNotFound) {
+		return echo.NewHTTPError(http.StatusNotFound, map[string]string{"error": "segment not found", "code": "SEGMENT_NOT_FOUND"})
+	}
 	if err != nil {
 		slog.Error("segment generation failed", "track_id", id, "segment", segmentNum, "format", format, "error", err)
 		return echo.NewHTTPError(http.StatusInternalServerError, map[string]string{"error": "segment generation failed", "code": "SEGMENT_FAILED"})

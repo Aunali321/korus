@@ -17,6 +17,8 @@ import (
 	"time"
 )
 
+var ErrSegmentNotFound = errors.New("segment not found")
+
 type Generator struct {
 	ffmpegPath      string
 	segmentDuration int
@@ -219,6 +221,16 @@ func (g *Generator) GenerateSegment(ctx context.Context, req SegmentRequest) ([]
 		return data, nil
 	}
 
+	// The playlist decides which segments exist: ffmpeg can emit a trailing
+	// segment that the track's stored duration does not account for.
+	playlist, err := g.playlist(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Contains(playlist, fmt.Appendf(nil, "\nsegment%d.m4s\n", req.SegmentNum)) {
+		return nil, ErrSegmentNotFound
+	}
+
 	// Generate all segments (will cache them)
 	if err := g.GenerateAllSegments(ctx, req, cacheKey); err != nil {
 		return nil, err
@@ -268,22 +280,27 @@ func (g *Generator) codecArgs(req SegmentRequest) []string {
 }
 
 func (g *Generator) GenerateManifest(ctx context.Context, req SegmentRequest, token string) ([]byte, error) {
+	playlist, err := g.playlist(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return g.transformManifest(playlist, req, token), nil
+}
+
+// playlist returns the playlist ffmpeg wrote for the track, generating it if needed.
+func (g *Generator) playlist(ctx context.Context, req SegmentRequest) ([]byte, error) {
 	manifestKey := g.cache.ManifestKey(req.TrackID, req.Format, req.Bitrate)
 
-	// Check if we have cached manifest
 	if data, ok := g.cache.Get(manifestKey); ok {
-		// Transform the cached manifest to use our URL structure
-		return g.transformManifest(data, req, token), nil
+		return data, nil
 	}
 
-	// Generate segments first (this will also cache the manifest)
 	if err := g.GenerateAllSegments(ctx, req, manifestKey); err != nil {
 		return nil, err
 	}
 
-	// Now get from cache
 	if data, ok := g.cache.Get(manifestKey); ok {
-		return g.transformManifest(data, req, token), nil
+		return data, nil
 	}
 
 	return nil, errors.New("manifest not found after generation")

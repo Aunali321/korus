@@ -67,7 +67,3 @@ func (s *Service) Start(ctx context.Context) {
 func (s *Service) Stop() {
 	s.Cleaner.Stop()
 }
-
-func (s *Service) SegmentDuration() int {
-	return s.Config.SegmentDuration
-}
